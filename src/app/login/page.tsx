@@ -35,14 +35,15 @@ function LoginForm() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [mode, setMode] = useState<"admin" | "staff">("staff");
+  // Mode login DIHAPUS dari halaman ini.
+  // Mode Pengganti juga DIHAPUS dari halaman ini.
+  // Login ditentukan dari akunnya (lihat login/route.ts):
+  // admin -> langsung ADMIN, petugas -> penugasan hari ini.
+  // Pilihan Admin / Petugas / Pengganti ada di dropdown profil
+  // di AppNav / AdminNav lewat POST /api/auth/switch-mode.
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [ssoLoading, setSsoLoading] = useState(false);
-  const [substituteChoice, setSubstituteChoice] = useState(false);
-  const [substituteRole, setSubstituteRole] = useState<"LAYANAN_PUBLIK" | "PERMINTAAN_DATA">("LAYANAN_PUBLIK");
-  const [counters, setCounters] = useState<{ id: number; name: string }[]>([]);
-  const [substituteCounterId, setSubstituteCounterId] = useState("");
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -55,15 +56,6 @@ function LoginForm() {
       body: JSON.stringify({
         username,
         password,
-        mode,
-        ...(substituteChoice
-          ? {
-              substituteRole,
-              ...(substituteRole === "LAYANAN_PUBLIK"
-                ? { counterId: Number(substituteCounterId) }
-                : {}),
-            }
-          : {}),
       }),
     });
 
@@ -71,23 +63,16 @@ function LoginForm() {
 
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
-      if (data.needsSubstituteChoice) {
-        setSubstituteChoice(true);
-        setCounters(data.counters ?? []);
-        setError(null);
-      } else {
-        setError(data.error ?? "Login gagal");
-      }
+      setError(data.error ?? "Login gagal");
       return;
     }
 
     const data = (await response.json()) as {
       counterId: number | null;
       role: "ADMIN" | "LAYANAN_PUBLIK" | "PERMINTAAN_DATA" | null;
-      mode: "admin" | "staff";
     };
     const redirect = searchParams.get("redirect");
-    if (redirect && !substituteChoice) {
+    if (redirect) {
       router.replace(redirect);
       return;
     }
@@ -112,7 +97,7 @@ function LoginForm() {
     const response = await fetch("/api/auth/sso-login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password, mode }),
+      body: JSON.stringify({ username, password }),
     });
     setSsoLoading(false);
 
@@ -125,7 +110,6 @@ function LoginForm() {
     const data = (await response.json()) as {
       counterId: number | null;
       role: "ADMIN" | "LAYANAN_PUBLIK" | "PERMINTAAN_DATA" | null;
-      mode: "admin" | "staff";
     };
 
     const redirect = searchParams.get("redirect");
@@ -158,43 +142,6 @@ function LoginForm() {
     color: "#18181b",
     outline: "none",
     transition: "border-color .2s, background .2s, box-shadow .2s",
-  };
-
-  const modeOption = (value: "admin" | "staff", label: string, desc: string, iconD: string) => {
-    const active = mode === value;
-    return (
-      <button
-        key={value}
-        type="button"
-        onClick={() => setMode(value)}
-        style={{
-          flex: 1,
-          display: "flex",
-          alignItems: "center",
-          gap: 12,
-          borderRadius: 14,
-          border: active ? "2px solid #f59e0b" : "1px solid #e4e4e7",
-          background: active ? "linear-gradient(135deg, #fffbeb, #fef3c7)" : "#fafafa",
-          padding: "14px 16px",
-          cursor: "pointer",
-          transition: "all .2s",
-          textAlign: "left",
-        }}
-      >
-        <div style={{
-          width: 40, height: 40, borderRadius: 12, flexShrink: 0,
-          background: active ? "linear-gradient(135deg, #f59e0b, #ea580c)" : "#e4e4e7",
-          display: "flex", alignItems: "center", justifyContent: "center",
-          transition: "background .2s",
-        }}>
-          <Icon d={iconD} size={20} stroke color={active ? "#fff" : "#a1a1aa"} />
-        </div>
-        <div>
-          <p style={{ fontSize: 14, fontWeight: 700, color: active ? "#92400e" : "#3f3f46" }}>{label}</p>
-          <p style={{ fontSize: 11, color: active ? "#b45309" : "#a1a1aa", marginTop: 2 }}>{desc}</p>
-        </div>
-      </button>
-    );
   };
 
   return (
@@ -304,44 +251,8 @@ function LoginForm() {
               </div>
             </div>
 
-            {/* mode selector */}
-            <div style={{ marginBottom: 24 }}>
-              <p style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.2em", color: "#a1a1aa", marginBottom: 10 }}>
-                Mode Login
-              </p>
-              <div style={{ display: "flex", gap: 10 }}>
-                {modeOption(
-                  "staff",
-                  "Petugas",
-                  "Login shift harian",
-                  "M15 19.128a9.38 9.38 0 0 0 2.625.372 9.337 9.337 0 0 0 4.121-.952 4.125 4.125 0 0 0-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 0 1 8.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0 1 11.964-3.07M12 6.375a3.375 3.375 0 1 1-6.75 0 3.375 3.375 0 0 1 6.75 0Zm8.25 2.25a2.625 2.625 0 1 1-5.25 0 2.625 2.625 0 0 1 5.25 0Z"
-                )}
-                {modeOption(
-                  "admin",
-                  "Admin",
-                  "Kelola sistem",
-                  "M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 0 1 1.37.49l1.296 2.247a1.125 1.125 0 0 1-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 0 1 0 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 0 1-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 0 1-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 0 1-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 0 1-1.369-.49l-1.297-2.247a1.125 1.125 0 0 1 .26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 0 1 0-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 0 1-.26-1.43l1.297-2.247a1.125 1.125 0 0 1 1.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"
-                )}
-              </div>
-            </div>
+            {/* MODE LOGIN dan MODE PENGGANTI DIHAPUS - pindah ke menu profil di AppNav/AdminNav */}
 
-            {substituteChoice ? (
-              <div style={{ marginBottom: 20, padding: 16, border: "1px solid #f59e0b", borderRadius: 12, background: "#fffbeb", display: "grid", gap: 10 }}>
-                <strong>Mode Pengganti</strong>
-                <label>Role pengganti
-                  <select value={substituteRole} onChange={(event) => setSubstituteRole(event.target.value as typeof substituteRole)} style={{ ...inputStyle, padding: "10px 12px", marginTop: 4 }}>
-                    <option value="LAYANAN_PUBLIK">Layanan Publik</option>
-                    <option value="PERMINTAAN_DATA">Permintaan Data</option>
-                  </select>
-                </label>
-                {substituteRole === "LAYANAN_PUBLIK" ? <label>Loket
-                  <select value={substituteCounterId} onChange={(event) => setSubstituteCounterId(event.target.value)} style={{ ...inputStyle, padding: "10px 12px", marginTop: 4 }}>
-                    <option value="">Pilih loket</option>
-                    {counters.map((counter) => <option key={counter.id} value={counter.id}>{counter.name}</option>)}
-                  </select>
-                </label> : null}
-              </div>
-            ) : null}
             {/* error */}
             {error ? (
               <div style={{ marginBottom: 20, display: "flex", alignItems: "center", gap: 8, borderRadius: 12, background: "#fff1f2", padding: "12px 16px", fontSize: 13, color: "#e11d48" }}>
@@ -381,7 +292,7 @@ function LoginForm() {
                 </>
               ) : (
                 <>
-                  <Icon d="M15.75 9V5.25A2.25 2.25 0 0 0 13.5 3h-6a2.25 2.25 0 0 0-2.25 2.25v13.5A2.25 2.25 0 0 0 7.5 21h6a2.25 2.25 0 0 0 2.25-2.25V15m3 0 3-3m0 0-3-3m3 3H9" size={18} stroke color="#fff" />
+                  <Icon d="M15.75 9V5.25A2.25 2.25 0 0 0 13.5 3h-6a2.25 2.25 0 0 0-2.25 2.25v13.5A2.25 2.25 0 0 0 7.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0 3-3m0 0-3-3m3 3H9" size={18} stroke color="#fff" />
                   Masuk
                 </>
               )}
@@ -393,45 +304,6 @@ function LoginForm() {
               <span style={{ fontSize: 11, fontWeight: 600, color: "#a1a1aa", textTransform: "uppercase", letterSpacing: "0.15em" }}>atau</span>
               <div style={{ flex: 1, height: 1, background: "#e4e4e7" }} />
             </div>
-
-            {/* SSO button */}
-            {/* <button
-              type="button"
-              onClick={handleSsoLogin}
-              disabled={ssoLoading}
-              className="login-btn-sso"
-              style={{
-                width: "100%",
-                height: 48,
-                borderRadius: 14,
-                border: "1px solid #e4e4e7",
-                background: "#fff",
-                fontSize: 14,
-                fontWeight: 700,
-                color: "#3f3f46",
-                cursor: ssoLoading ? "wait" : "pointer",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 8,
-                transition: "all .2s",
-              }}
-            >
-              {ssoLoading ? (
-                <>
-                  <svg style={{ width: 16, height: 16, animation: "spin 1s linear infinite" }} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                    <circle style={{ opacity: .25 }} cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path style={{ opacity: .75 }} fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                  </svg>
-                  Menghubungkan SSO…
-                </>
-              ) : (
-                <>
-                  <Icon d="M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244" size={18} stroke color="#71717a" />
-                  Login SSO SICAKEP
-                </>
-              )}
-            </button> */}
           </form> : <div aria-hidden="true" style={{ minHeight: 440 }} />}
 
           {/* footer */}

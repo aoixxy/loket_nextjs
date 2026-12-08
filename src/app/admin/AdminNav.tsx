@@ -34,6 +34,13 @@ export default function AdminNav() {
     username: string;
     role: string;
   } | null>(null);
+  const [showModeMenu, setShowModeMenu] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const [switchError, setSwitchError] = useState<string | null>(null);
+  const [substituteChoice, setSubstituteChoice] = useState(false);
+  const [substituteRole, setSubstituteRole] = useState<"LAYANAN_PUBLIK" | "PERMINTAAN_DATA">("LAYANAN_PUBLIK");
+  const [counters, setCounters] = useState<{ id: number; name: string }[]>([]);
+  const [substituteCounterId, setSubstituteCounterId] = useState("");
 
   useEffect(() => {
     const loadProfile = async () => {
@@ -50,6 +57,33 @@ export default function AdminNav() {
   const handleLogout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
     window.location.href = "/login";
+  };
+
+  const handleSwitchMode = async (
+    mode: "admin" | "staff",
+    extra?: { substituteRole?: string; counterId?: number },
+  ) => {
+    setSwitchError(null);
+    setSwitching(true);
+    const res = await fetch("/api/auth/switch-mode", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode, ...(extra ?? {}) }),
+    });
+    const data = await res.json().catch(() => ({}));
+    setSwitching(false);
+    if (!res.ok) {
+      if (data.needsSubstituteChoice) {
+        setSubstituteChoice(true);
+        setCounters(data.counters ?? []);
+        return;
+      }
+      setSwitchError(data.error ?? "Gagal ganti mode");
+      return;
+    }
+    setShowModeMenu(false);
+    setSubstituteChoice(false);
+    window.location.href = data.redirect ?? "/";
   };
 
   return (
@@ -77,18 +111,89 @@ export default function AdminNav() {
         {/* Profile + Logout */}
         <div className="flex items-center gap-3">
           {profile && (
-            <div className="flex items-center gap-2.5 rounded-xl border border-zinc-200 bg-white px-3 py-2 shadow-sm">
-              <div className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 text-xs font-bold text-white">
-                {getInitials(profile.nama)}
-              </div>
-              <div className="hidden sm:block">
-                <p className="text-xs font-semibold leading-tight text-zinc-900">
-                  {profile.nama}
-                </p>
-                <p className="text-[10px] leading-tight text-zinc-400">
-                  Administrator
-                </p>
-              </div>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowModeMenu((v) => !v)}
+                title="Klik untuk ganti mode"
+                className="flex items-center gap-2.5 rounded-xl border border-zinc-200 bg-white px-3 py-2 shadow-sm text-left hover:border-zinc-300"
+              >
+                <div className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 text-xs font-bold text-white">
+                  {getInitials(profile.nama)}
+                </div>
+                <div className="hidden sm:block">
+                  <p className="text-xs font-semibold leading-tight text-zinc-900">
+                    {profile.nama}
+                  </p>
+                  <p className="text-[10px] leading-tight text-zinc-400">
+                    Administrator
+                  </p>
+                </div>
+                <span className="text-[10px] text-zinc-400">▾</span>
+              </button>
+
+              {showModeMenu ? (
+                <div className="absolute right-0 top-full z-50 mt-2 w-64 rounded-2xl border border-zinc-200 bg-white p-2 shadow-lg">
+                  <p className="px-2 pb-1 pt-1 text-[10px] font-bold uppercase tracking-widest text-zinc-400">Mode Login</p>
+                  <button
+                    type="button"
+                    disabled={switching}
+                    onClick={() => handleSwitchMode("staff")}
+                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-amber-50"
+                  >
+                    <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-amber-500 to-orange-600 text-white text-sm">👥</span>
+                    <span>
+                      <span className="block text-xs font-bold text-zinc-900">Petugas</span>
+                      <span className="block text-[11px] text-zinc-400">Login shift harian</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={switching}
+                    onClick={() => handleSwitchMode("admin")}
+                    className="mt-1 flex w-full items-center gap-3 rounded-xl bg-blue-50 px-3 py-2.5 text-left ring-1 ring-blue-400 hover:bg-blue-50"
+                  >
+                    <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 text-white text-sm">⚙️</span>
+                    <span>
+                      <span className="block text-xs font-bold text-zinc-900">Admin · Aktif</span>
+                      <span className="block text-[11px] text-zinc-400">Kelola sistem</span>
+                    </span>
+                  </button>
+
+                  {substituteChoice ? (
+                    <div className="mt-2 rounded-xl border border-amber-300 bg-amber-50 p-3">
+                      <p className="text-xs font-bold text-amber-900">Mode Pengganti</p>
+                      <label className="mt-2 block text-[11px] font-semibold text-zinc-600">Role pengganti
+                        <select value={substituteRole} onChange={(e) => setSubstituteRole(e.target.value as typeof substituteRole)} className="mt-1 w-full rounded-lg border border-zinc-200 bg-white px-2 py-2 text-xs">
+                          <option value="LAYANAN_PUBLIK">Layanan Publik</option>
+                          <option value="PERMINTAAN_DATA">Permintaan Data</option>
+                        </select>
+                      </label>
+                      {substituteRole === "LAYANAN_PUBLIK" ? (
+                        <label className="mt-2 block text-[11px] font-semibold text-zinc-600">Loket
+                          <select value={substituteCounterId} onChange={(e) => setSubstituteCounterId(e.target.value)} className="mt-1 w-full rounded-lg border border-zinc-200 bg-white px-2 py-2 text-xs">
+                            <option value="">Pilih loket</option>
+                            {counters.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                          </select>
+                        </label>
+                      ) : null}
+                      <button
+                        type="button"
+                        disabled={switching}
+                        onClick={() => handleSwitchMode("staff", {
+                          substituteRole,
+                          ...(substituteRole === "LAYANAN_PUBLIK" ? { counterId: Number(substituteCounterId) } : {}),
+                        })}
+                        className="mt-2 w-full rounded-lg bg-amber-500 px-3 py-2 text-xs font-bold text-white"
+                      >
+                        {switching ? "Memproses…" : "Pakai mode pengganti"}
+                      </button>
+                    </div>
+                  ) : null}
+
+                  {switchError ? <p className="mt-2 px-2 text-[11px] text-rose-600">{switchError}</p> : null}
+                </div>
+              ) : null}
             </div>
           )}
           <button

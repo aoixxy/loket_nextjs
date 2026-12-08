@@ -1,3 +1,19 @@
+// Simpan sebagai: src/app/api/auth/login/route.ts
+// (timpa file lama)
+//
+// Perubahan dari versi asli:
+// - Mode Login DIHAPUS dari halaman login.
+// - Mode Pengganti DIHAPUS dari halaman login.
+// - Default login SEMUA akun adalah Petugas saja, termasuk admin.
+//   Login selalu cek penugasan hari ini seperti mode staff:
+//   * Ada penugasan -> role sesuai penugasan (Layanan Publik / Permintaan Data)
+//   * Tidak ada penugasan -> role = null (masuk dengan menu terbatas,
+//     seperti di AppNav untuk role null), bukan minta pilih pengganti.
+//   Admin yang mau masuk mode Admin tinggal klik kartu profil setelah
+//   login, pilih Admin di dropdown, lewat POST /api/auth/switch-mode.
+//   Petugas tanpa penugasan juga bisa pilih Mode Pengganti dari profil.
+// - Tidak ada lagi response needsSubstituteChoice dari login ini.
+
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
@@ -15,8 +31,6 @@ export async function POST(request: Request) {
   const body = await request.json();
   const username = typeof body?.username === "string" ? body.username : "";
   const password = typeof body?.password === "string" ? body.password : "";
-  const mode =
-    body?.mode === "admin" || body?.mode === "staff" ? body.mode : "staff";
 
   if (!username || !password) {
     return NextResponse.json(
@@ -38,20 +52,15 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
   }
 
-  let role: "ADMIN" | "LAYANAN_PUBLIK" | "PERMINTAAN_DATA" | null = "ADMIN";
+  let role: "ADMIN" | "LAYANAN_PUBLIK" | "PERMINTAAN_DATA" | null = null;
   let shift: "PAGI" | "SIANG" | null = null;
   let assignmentId: number | null = null;
   let counterId: number | null = null;
   let isSubstitute = false;
 
-  if (mode === "admin") {
-    if (!user.isAdmin) {
-      return NextResponse.json(
-        { error: "Akun bukan admin." },
-        { status: 403 },
-      );
-    }
-  } else {
+  // Default login semua akun adalah Petugas, termasuk admin.
+  // Cek penugasan hari ini untuk semua user, tanpa pengecualian admin.
+  {
     const loginEligibleShifts = await getLoginEligibleShifts();
     const currentShift = loginEligibleShifts[0] ?? (await getCurrentShift());
     const { start, end } = getTodayRange();
@@ -86,28 +95,13 @@ export async function POST(request: Request) {
         .find(Boolean);
 
     if (!assignment) {
-      if (user.isAdmin) {
-        const substituteRole = body?.substituteRole;
-        if (substituteRole !== "LAYANAN_PUBLIK" && substituteRole !== "PERMINTAAN_DATA") {
-          const counters = await prisma.counter.findMany({ select: { id: true, name: true }, orderBy: { name: "asc" } });
-          return NextResponse.json({ error: "Pilih mode pengganti.", needsSubstituteChoice: true, roles: ["LAYANAN_PUBLIK", "PERMINTAAN_DATA"], counters }, { status: 400 });
-        }
-        role = substituteRole;
-        shift = currentShift;
-        assignmentId = null;
-        isSubstitute = true;
-        if (role === "LAYANAN_PUBLIK") {
-          const requestedCounterId = Number(body?.counterId);
-          const counter = Number.isInteger(requestedCounterId) ? await prisma.counter.findUnique({ where: { id: requestedCounterId }, select: { id: true } }) : null;
-          if (!counter) return NextResponse.json({ error: "Loket tidak valid." }, { status: 400 });
-          counterId = counter.id;
-        }
-      } else {
-        role = null;
-        shift = null;
-        assignmentId = null;
-        counterId = null;
-      }
+      // Tanpa penugasan hari ini (admin maupun petugas): masuk dengan
+      // role null, menu terbatas (Rekap Saya + Akun), seperti di AppNav.
+      // Pilihan Admin / Pengganti ada di dropdown profil setelah login.
+      role = null;
+      shift = null;
+      assignmentId = null;
+      counterId = null;
     } else {
       role = assignment.role;
       shift = assignment.shift;
@@ -121,6 +115,7 @@ export async function POST(request: Request) {
         );
       }
     }
+    void currentShift;
   }
 
   const token = await signSession(
@@ -143,7 +138,6 @@ export async function POST(request: Request) {
     counterId,
     role,
     nama: user.nama,
-    mode,
   });
 
   response.cookies.set({
