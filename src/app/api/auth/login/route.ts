@@ -1,18 +1,40 @@
 // Simpan sebagai: src/app/api/auth/login/route.ts
-// (timpa file lama)
+// (timpa file lama yang sedang konflik)
 //
-// Perubahan dari versi asli:
-// - Mode Login DIHAPUS dari halaman login.
-// - Mode Pengganti DIHAPUS dari halaman login.
-// - Default login SEMUA akun adalah Petugas saja, termasuk admin.
-//   Login selalu cek penugasan hari ini seperti mode staff:
-//   * Ada penugasan -> role sesuai penugasan (Layanan Publik / Permintaan Data)
-//   * Tidak ada penugasan -> role = null (masuk dengan menu terbatas,
-//     seperti di AppNav untuk role null), bukan minta pilih pengganti.
-//   Admin yang mau masuk mode Admin tinggal klik kartu profil setelah
-//   login, pilih Admin di dropdown, lewat POST /api/auth/switch-mode.
-//   Petugas tanpa penugasan juga bisa pilih Mode Pengganti dari profil.
-// - Tidak ada lagi response needsSubstituteChoice dari login ini.
+// VERSI GABUNGAN (merge master + origin/feature/admin-levels)
+// Selesai konflik di 3 tempat:
+//
+// 1. role default:
+//    - HEAD (master): null
+//    - admin-levels: "ADMIN"
+//    -> Dipakai null sebagai dasar. ADMIN hanya untuk ADMIN_PENILAIAN
+//       (lihat poin 2), sesuai permintaan "admin default login petugas".
+//
+// 2. Blok mode admin:
+//    - admin-levels: if (mode === "admin") ... else if (adminLevel !== "ADMIN_PENILAIAN")
+//    -> `mode` sudah dihapus dari login (tidak ada lagi Mode Login di
+//       halaman login), jadi blok itu tidak bisa dipakai apa adanya.
+//    -> Diganti: kalau adminLevel === "ADMIN_PENILAIAN", langsung
+//       masuk sebagai ADMIN tanpa cek penugasan. Admin penilaian
+//       memang tidak bertugas di loket, jadi tidak boleh dipaksa
+//       jadi petugas / role null.
+//    -> Selain itu (SUPER_ADMIN, ADMIN_OPERASIONAL, dan petugas biasa
+//       tanpa adminLevel) semuanya dicek penugasannya hari ini.
+//
+// 3. Tanpa penugasan:
+//    - admin-levels: SUPER_ADMIN / ADMIN_OPERASIONAL diminta pilih
+//      Mode Pengganti di login (needsSubstituteChoice).
+//    - HEAD: role = null, menu terbatas.
+//    -> Dipakai HEAD: role = null. Mode Pengganti TIDAK di login lagi,
+//       pilihannya ada di dropdown profil setelah login, lewat
+//       POST /api/auth/switch-mode.
+//
+// - adminLevel dari branch admin-levels dipertahankan: dibaca dari
+//   user.adminLevel, disimpan di session, dan dikembalikan di response.
+// - isAdmin juga tetap disimpan di session (turunan dari adminLevel:
+//   ada adminLevel = admin), supaya switch-mode / AppNav yang masih
+//   memakai isAdmin tidak rusak. Nanti switch-mode perlu dicek lagi
+//   apakah mau pakai adminLevel atau tetap isAdmin.
 
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
@@ -52,15 +74,28 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
   }
 
+  // Level admin dari branch feature/admin-levels.
+  // Nilainya yang terlihat di konflik: "SUPER_ADMIN",
+  // "ADMIN_OPERASIONAL", "ADMIN_PENILAIAN", atau null untuk petugas biasa.
+  const adminLevel = (user as { adminLevel?: string | null }).adminLevel ?? null;
+  const isAdmin = adminLevel !== null && adminLevel !== undefined;
+
   let role: "ADMIN" | "LAYANAN_PUBLIK" | "PERMINTAAN_DATA" | null = null;
   let shift: "PAGI" | "SIANG" | null = null;
   let assignmentId: number | null = null;
   let counterId: number | null = null;
   let isSubstitute = false;
 
-  // Default login semua akun adalah Petugas, termasuk admin.
-  // Cek penugasan hari ini untuk semua user, tanpa pengecualian admin.
-  {
+  if (adminLevel === "ADMIN_PENILAIAN") {
+    // Admin penilaian langsung masuk sebagai ADMIN, tanpa cek penugasan.
+    // Ini satu-satunya pengecualian dari "admin default petugas".
+    role = "ADMIN";
+    shift = null;
+    assignmentId = null;
+    counterId = null;
+  } else {
+    // Default login semua akun lain adalah Petugas, termasuk
+    // SUPER_ADMIN dan ADMIN_OPERASIONAL. Cek penugasan hari ini.
     const loginEligibleShifts = await getLoginEligibleShifts();
     const currentShift = loginEligibleShifts[0] ?? (await getCurrentShift());
     const { start, end } = getTodayRange();
@@ -127,7 +162,8 @@ export async function POST(request: Request) {
       role,
       shift,
       assignmentId,
-      isAdmin: user.isAdmin,
+      adminLevel,
+      isAdmin,
       ...(isSubstitute ? { isSubstitute: true } : {}),
     },
     SESSION_SECONDS,
@@ -137,6 +173,8 @@ export async function POST(request: Request) {
     ok: true,
     counterId,
     role,
+    adminLevel,
+    isAdmin,
     nama: user.nama,
   });
 

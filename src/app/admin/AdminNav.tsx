@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-const navItems = [
+const operationalNavItems = [
   { href: "/admin/assignments", label: "Penugasan", icon: "📋" },
   { href: "/admin/services", label: "Layanan", icon: "🔧" },
   { href: "/admin/users", label: "User", icon: "👥" },
@@ -12,7 +12,6 @@ const navItems = [
   { href: "/admin/visitors", label: "Pengunjung", icon: "👤" },
   { href: "/admin/rating-recap", label: "Rekap Rating", icon: "⭐" },
   { href: "/admin/attendance-recap", label: "Rekap Presensi", icon: "📊" },
-  { href: "/admin/penilaian-petugas", label: "Penilaian Petugas", icon: "🏅" },
   { href: "/admin/whatsapp", label: "WhatsApp", icon: "WA" },
   { href: "/online-requests", label: "Permintaan Online", icon: "💬" },
   { href: "/profile", label: "Akun", icon: "👤" },
@@ -33,6 +32,7 @@ export default function AdminNav() {
     nama: string;
     username: string;
     role: string;
+    adminLevel: "SUPER_ADMIN" | "ADMIN_PENILAIAN" | "ADMIN_OPERASIONAL" | null;
   } | null>(null);
   const [showModeMenu, setShowModeMenu] = useState(false);
   const [switching, setSwitching] = useState(false);
@@ -59,6 +59,14 @@ export default function AdminNav() {
     window.location.href = "/login";
   };
 
+  // VERSI GABUNGAN (merge master + origin/feature/admin-levels):
+  // Konflik di sini sebenarnya bukan pilihan salah satu, tapi dua
+  // bagian yang berbeda dan keduanya harus dipertahankan:
+  // - HEAD: handleSwitchMode (pindah Mode Login / Mode Pengganti
+  //   ke dropdown profil, lewat POST /api/auth/switch-mode)
+  // - admin-levels: navItems berdasarkan adminLevel
+  // Kalau hanya diambil satu sisi, sisi lainnya rusak: dropdown
+  // butuh handleSwitchMode, menu navigasi butuh navItems.
   const handleSwitchMode = async (
     mode: "admin" | "staff",
     extra?: { substituteRole?: string; counterId?: number },
@@ -85,6 +93,18 @@ export default function AdminNav() {
     setSubstituteChoice(false);
     window.location.href = data.redirect ?? "/";
   };
+
+  // Menu navigasi berdasarkan adminLevel (dari admin-levels):
+  // - ADMIN_PENILAIAN: hanya Penilaian Petugas
+  // - SUPER_ADMIN: Penilaian Petugas + semua menu operasional
+  // - ADMIN_OPERASIONAL / lainnya: menu operasional saja
+  const navItems = !profile
+    ? operationalNavItems
+    : profile.adminLevel === "ADMIN_PENILAIAN"
+    ? [{ href: "/admin/penilaian-petugas", label: "Penilaian Petugas", icon: "🏅" }]
+    : profile.adminLevel === "SUPER_ADMIN"
+      ? [{ href: "/admin/penilaian-petugas", label: "Penilaian Petugas", icon: "🏅" }, ...operationalNavItems]
+      : operationalNavItems;
 
   return (
     <nav className="flex flex-col gap-3">

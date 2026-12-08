@@ -38,9 +38,20 @@ function LoginForm() {
   // Mode login DIHAPUS dari halaman ini.
   // Mode Pengganti juga DIHAPUS dari halaman ini.
   // Login ditentukan dari akunnya (lihat login/route.ts):
-  // admin -> langsung ADMIN, petugas -> penugasan hari ini.
+  // ADMIN_PENILAIAN -> langsung ADMIN, akun lain (SUPER_ADMIN,
+  // ADMIN_OPERASIONAL, petugas) -> dicek penugasan hari ini,
+  // tanpa penugasan -> role null / menu terbatas.
   // Pilihan Admin / Petugas / Pengganti ada di dropdown profil
   // di AppNav / AdminNav lewat POST /api/auth/switch-mode.
+  //
+  // VERSI GABUNGAN (merge master + origin/feature/admin-levels):
+  // konflik di 2 tempat (tipe data di handleSubmit dan handleSsoLogin)
+  // diselesaikan dengan mengambil adminLevel dari admin-levels,
+  // dan membuang `mode` karena login tidak lagi mengembalikan mode.
+  // Redirect ADMIN tetap memakai adminLevel dari admin-levels:
+  // PENILAIAN -> /admin/penilaian-petugas,
+  // SUPER_ADMIN -> /admin/assignments,
+  // lainnya -> /admin/attendance-recap.
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [ssoLoading, setSsoLoading] = useState(false);
@@ -70,14 +81,16 @@ function LoginForm() {
     const data = (await response.json()) as {
       counterId: number | null;
       role: "ADMIN" | "LAYANAN_PUBLIK" | "PERMINTAAN_DATA" | null;
+      adminLevel?: "SUPER_ADMIN" | "ADMIN_PENILAIAN" | "ADMIN_OPERASIONAL" | null;
     };
     const redirect = searchParams.get("redirect");
     if (redirect) {
       router.replace(redirect);
       return;
     }
+
     if (data.role === "ADMIN") {
-      router.replace("/admin/assignments");
+      router.replace(data.adminLevel === "ADMIN_PENILAIAN" ? "/admin/penilaian-petugas" : data.adminLevel === "SUPER_ADMIN" ? "/admin/assignments" : "/admin/attendance-recap");
       return;
     }
     if (data.role === "PERMINTAAN_DATA") {
@@ -110,15 +123,16 @@ function LoginForm() {
     const data = (await response.json()) as {
       counterId: number | null;
       role: "ADMIN" | "LAYANAN_PUBLIK" | "PERMINTAAN_DATA" | null;
+      adminLevel?: "SUPER_ADMIN" | "ADMIN_PENILAIAN" | "ADMIN_OPERASIONAL" | null;
     };
 
     const redirect = searchParams.get("redirect");
-    if (redirect) {
+    if (redirect && data.role !== "ADMIN") {
       router.replace(redirect);
       return;
     }
     if (data.role === "ADMIN") {
-      router.replace("/admin/assignments");
+      router.replace(data.adminLevel === "ADMIN_PENILAIAN" ? "/admin/penilaian-petugas" : data.adminLevel === "SUPER_ADMIN" ? "/admin/assignments" : "/admin/attendance-recap");
       return;
     }
     if (data.role === "PERMINTAAN_DATA") {
