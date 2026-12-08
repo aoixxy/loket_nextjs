@@ -8,14 +8,28 @@
 //   cara itu di sini. Kirim lib/auth.ts + api/auth/me/route.ts kalau
 //   build error di baris verifySession.
 //
+// PERBAIKAN cookies:
+// request: Request (Web Request biasa) tidak punya .cookies,
+// makanya request.cookies digaris merah. Pakai NextRequest
+// dari next/server, yang memang punya .cookies di App Router.
+//
+// PERBAIKAN setelah merge admin-levels:
+// SessionPayload dan skema User sudah tidak lagi punya isAdmin,
+// hanya adminLevel. Versi lama mengecek user.isAdmin di sini,
+// jadi admin asli pun ditolak dengan "Akun bukan admin."
+// Sekarang yang dicek adalah user.adminLevel.
+//
 // Logika ini meniru persis src/app/api/auth/login/route.ts:
-// - mode admin: hanya boleh kalau user.isAdmin, role jadi ADMIN.
+// - mode admin: hanya boleh kalau user.adminLevel tidak null,
+//   role jadi ADMIN. Redirect disesuaikan levelnya, sama seperti
+//   di halaman login: PENILAIAN -> penilaian-petugas,
+//   SUPER_ADMIN -> assignments, lainnya -> attendance-recap.
 // - mode staff: cari penugasan hari ini seperti login. Kalau tidak ada
 //   penugasan, minta substituteRole + counterId seperti login.
 //   Ini berlaku untuk admin MAUPUN petugas biasa tanpa penugasan,
 //   supaya petugas lain bisa menggantikan petugas yang tidak bisa masuk.
 
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { signSession, verifySession } from "@/lib/auth";
 import {
@@ -27,7 +41,7 @@ import {
 const SESSION_COOKIE = "loket_session";
 const SESSION_SECONDS = 60 * 60 * 8;
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   const token = request.cookies.get(SESSION_COOKIE)?.value;
   if (!token) {
     return NextResponse.json({ error: "Belum login" }, { status: 401 });
@@ -55,11 +69,17 @@ export async function POST(request: Request) {
   let redirect = "/";
 
   if (mode === "admin") {
-    if (!user.isAdmin) {
+    const adminLevel = user.adminLevel ?? null;
+    if (!adminLevel) {
       return NextResponse.json({ error: "Akun bukan admin." }, { status: 403 });
     }
     role = "ADMIN";
-    redirect = "/admin/assignments";
+    redirect =
+      adminLevel === "ADMIN_PENILAIAN"
+        ? "/admin/penilaian-petugas"
+        : adminLevel === "SUPER_ADMIN"
+          ? "/admin/assignments"
+          : "/admin/attendance-recap";
   } else {
     const loginEligibleShifts = await getLoginEligibleShifts();
     const currentShift = loginEligibleShifts[0] ?? (await getCurrentShift());
@@ -159,13 +179,13 @@ export async function POST(request: Request) {
       role,
       shift,
       assignmentId,
-      isAdmin: user.isAdmin,
+      adminLevel: user.adminLevel ?? null,
       ...(isSubstitute ? { isSubstitute: true } : {}),
     },
     SESSION_SECONDS,
   );
 
-  const response = NextResponse.json({ ok: true, role, counterId, redirect });
+  const response = NextResponse.json({ ok: true, role, counterId, redirect, adminLevel: user.adminLevel ?? null });
   response.cookies.set({
     name: SESSION_COOKIE,
     value: newToken,

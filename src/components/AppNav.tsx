@@ -86,6 +86,10 @@ function AppNavInner() {
       const data = await res.json();
       setProfile({
         ...(data.user ?? {}),
+        // adminLevel bisa ada di data.user ATAU di top-level data,
+        // tergantung versi /api/auth/me. Ambil dari keduanya.
+        adminLevel: data.user?.adminLevel ?? data.adminLevel ?? null,
+        isAdmin: data.user?.isAdmin ?? data.isAdmin ?? undefined,
         counterId: data.counterId ?? data.user?.counterId ?? null,
         isSubstitute: data.user?.isSubstitute ?? false,
       });
@@ -131,19 +135,29 @@ function AppNavInner() {
   const gradient = ROLE_GRADIENT[String(profile.role)] ?? "from-zinc-500 to-zinc-700";
   const roleLabel = ROLE_LABEL[String(profile.role)] ?? profile.role ?? "Tanpa Penugasan";
   // Siapa yang boleh buka dropdown mode:
-  // - admin (isAdmin / role ADMIN)
+  // - admin (adminLevel tidak null / role ADMIN)
   // - admin yang sedang jadi pengganti
   // - petugas TANPA penugasan hari ini (role null), supaya dia bisa
   //   jadi pengganti petugas lain yang tidak bisa masuk.
-  // Pindah ke Admin tetap dicek di API: hanya isAdmin yang boleh.
+  // Pindah ke Admin tetap dicek di API: hanya akun dengan adminLevel
+  // yang boleh (di switch-mode, dicek dari database).
+  // PERBAIKAN setelah merge admin-levels:
+  // SessionPayload di lib/auth.ts sudah tidak lagi punya isAdmin,
+  // hanya adminLevel. /api/auth/me yang lama mengembalikan
+  // isAdmin = session.isAdmin ?? false, jadi selalu false untuk
+  // semua orang, termasuk admin. Akibatnya tombol Admin hilang
+  // bahkan untuk akun admin (SUPER_ADMIN). Karena itu di sini
+  // yang dipakai adalah adminLevel, bukan isAdmin.
+  const isAdminAccount =
+    profile.adminLevel !== null &&
+    profile.adminLevel !== undefined ||
+    profile.isAdmin === true ||
+    profile.role === "ADMIN";
   const canSwitchMode =
-    profile.isAdmin === true || profile.role === "ADMIN" || profile.isSubstitute === true || profile.role === null;
-  // Pilihan Admin hanya untuk akun admin.
-  // Petugas biasa (isAdmin === false) tidak melihat pilihan Admin sama sekali.
-  // Kalau /api/auth/me belum mengembalikan isAdmin, fallback-nya tetap
-  // tampilkan Admin supaya admin yang sedang jadi Petugas tidak kehilangan
-  // aksesnya. Pastikan /api/auth/me mengembalikan isAdmin dari session.
-  const showAdminOption = profile.isAdmin !== false;
+    isAdminAccount || profile.isSubstitute === true || profile.role === null;
+  // Pilihan Admin hanya untuk akun admin (adminLevel tidak null).
+  // Petugas biasa (adminLevel null) tidak melihat pilihan Admin.
+  const showAdminOption = isAdminAccount;
   const currentMode: "admin" | "staff" = profile.role === "ADMIN" ? "admin" : "staff";
 
   // Build nav items based on role

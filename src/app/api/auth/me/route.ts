@@ -1,14 +1,16 @@
 // Simpan sebagai: src/app/api/auth/me/route.ts
 // (timpa file lama)
 //
-// Perubahan: tambahkan isAdmin ke response.
-// Sebelumnya /api/auth/me tidak mengembalikan isAdmin, jadi AppNav
-// tidak bisa membedakan admin dan petugas biasa, dan tombol Admin
-// di dropdown Mode Login selalu muncul untuk semua orang.
-// Session sudah menyimpan isAdmin (dari signSession di login),
-// jadi tinggal dikembalikan di sini.
-// Setelah ini, AppNav akan menyembunyikan tombol Admin kalau
-// isAdmin === false (petugas biasa seperti Rendra / Aoixxy).
+// PERBAIKAN setelah merge admin-levels:
+// - SessionPayload di lib/auth.ts sudah tidak lagi punya isAdmin,
+//   hanya adminLevel. Baris lama `session.isAdmin ?? false` selalu
+//   false untuk semua orang, termasuk admin, dan di TypeScript
+//   juga error karena properti itu tidak ada di SessionPayload.
+//   Makanya tombol Admin di AppNav hilang untuk akun admin.
+// - Yang dipakai sekarang adalah adminLevel, di user maupun
+//   di top-level, supaya AppNav bisa membaca dari keduanya.
+// - isAdmin TIDAK lagi dikembalikan dari sini. AppNav yang baru
+//   mengecek adminLevel !== null untuk menampilkan tombol Admin.
 
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
@@ -29,10 +31,9 @@ export async function GET() {
         adminLevel: session.adminLevel ?? null,
         counterId: session.counterId,
         isSubstitute: session.isSubstitute ?? false,
-        isAdmin: session.isAdmin ?? false,
       },
       counterId: session.counterId,
-      isAdmin: session.isAdmin ?? false,
+      adminLevel: session.adminLevel ?? null,
     });
   } catch {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
