@@ -30,11 +30,13 @@
 //       POST /api/auth/switch-mode.
 //
 // - adminLevel dari branch admin-levels dipertahankan: dibaca dari
-//   user.adminLevel, disimpan di session, dan dikembalikan di response.
-// - isAdmin juga tetap disimpan di session (turunan dari adminLevel:
-//   ada adminLevel = admin), supaya switch-mode / AppNav yang masih
-//   memakai isAdmin tidak rusak. Nanti switch-mode perlu dicek lagi
-//   apakah mau pakai adminLevel atau tetap isAdmin.
+//   user.adminLevel (tipe Prisma AdminLevel | null, jangan di-cast
+//   ke string), disimpan di session, dan dikembalikan di response.
+// - isAdmin TIDAK dimasukkan ke session: SessionPayload di lib/auth.ts
+//   versi admin-levels tidak lagi punya isAdmin, hanya adminLevel.
+//   isAdmin hanya dihitung di sini untuk response JSON di bawah.
+//   switch-mode / AppNav / me yang masih memakai isAdmin perlu dicek
+//   terpisah, apakah sudah pindah ke adminLevel.
 
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
@@ -75,9 +77,12 @@ export async function POST(request: Request) {
   }
 
   // Level admin dari branch feature/admin-levels.
-  // Nilainya yang terlihat di konflik: "SUPER_ADMIN",
-  // "ADMIN_OPERASIONAL", "ADMIN_PENILAIAN", atau null untuk petugas biasa.
-  const adminLevel = (user as { adminLevel?: string | null }).adminLevel ?? null;
+  // Nilainya: "SUPER_ADMIN", "ADMIN_OPERASIONAL",
+  // "ADMIN_PENILAIAN", atau null untuk petugas biasa.
+  // Jangan di-cast ke string: user.adminLevel sudah bertipe
+  // Prisma AdminLevel | null, dan SessionPayload di lib/auth.ts
+  // mengharapkan tipe itu persis (bukan string | null).
+  const adminLevel = user.adminLevel ?? null;
   const isAdmin = adminLevel !== null && adminLevel !== undefined;
 
   let role: "ADMIN" | "LAYANAN_PUBLIK" | "PERMINTAAN_DATA" | null = null;
@@ -163,7 +168,10 @@ export async function POST(request: Request) {
       shift,
       assignmentId,
       adminLevel,
-      isAdmin,
+      // isAdmin TIDAK dimasukkan ke session lagi: SessionPayload di
+      // lib/auth.ts (versi admin-levels) tidak lagi punya isAdmin,
+      // hanya adminLevel. isAdmin tetap dipakai di response JSON di
+      // bawah, untuk kompatibilitas, tapi bukan bagian session.
       ...(isSubstitute ? { isSubstitute: true } : {}),
     },
     SESSION_SECONDS,

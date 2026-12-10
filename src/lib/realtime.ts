@@ -91,7 +91,11 @@ export async function buildRealtimeState(): Promise<RealtimeState> {
         },
         include: { service: true, visitor: true },
         orderBy: { createdAt: "asc" },
-        take: 15,
+        // Tidak lagi dibatasi take: 15. Semua antrian PENDING hari ini
+        // dikirim, lalu Daftar Antrian Baru di halaman loket yang
+        // membaginya jadi pagination 15 per halaman. Dengan begitu
+        // antrian ke-16 dan seterusnya tetap bisa dilihat di halaman
+        // selanjutnya dan diambil.
       }),
       prisma.counter.findMany({ orderBy: { id: "asc" } }),
     ]);

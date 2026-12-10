@@ -131,6 +131,8 @@ export default function LoketPage() {
   const [isSubstitute, setIsSubstitute] = useState(false);
   const [showDefaults, setShowDefaults] = useState(false);
   const [showOfficerDetail, setShowOfficerDetail] = useState(true);
+  const [pendingSearch, setPendingSearch] = useState("");
+  const [pendingTab, setPendingTab] = useState<"BC" | "A">("BC");
   const [attendanceLoading, setAttendanceLoading] = useState(false);
   const [attendanceOpen, setAttendanceOpen] = useState(false);
   const [publicCheckout, setPublicCheckout] = useState({
@@ -173,6 +175,48 @@ export default function LoketPage() {
     () => (state?.counters ? state.counters[String(counterId)] : null),
     [state, counterId],
   );
+  // Daftar Antrian Baru dipisah jadi dua tab:
+  // - Tab B/C (default): B-... dan C-... digabung.
+  // - Tab Umum: khusus A-... saja, supaya tidak memenuhi tampilan awal.
+  // - Pencarian diisi: cari ke semua antrian, apa pun tab yang aktif,
+  //   berdasarkan nomor, layanan, nama, telepon, asal, atau keperluan.
+  const pendingCounts = useMemo(() => {
+    const pending = state?.pending ?? [];
+    return {
+      bc: pending.filter((queue) => {
+        const number = queue.number.trim().toUpperCase();
+        return number.startsWith("B-") || number.startsWith("C-");
+      }).length,
+      a: pending.filter((queue) =>
+        queue.number.trim().toUpperCase().startsWith("A-"),
+      ).length,
+    };
+  }, [state?.pending]);
+
+  const visiblePending = useMemo(() => {
+    const pending = state?.pending ?? [];
+    const keyword = pendingSearch.trim().toLowerCase();
+
+    if (!keyword) {
+      return pending.filter((queue) => {
+        const number = queue.number.trim().toUpperCase();
+        return pendingTab === "A"
+          ? number.startsWith("A-")
+          : number.startsWith("B-") || number.startsWith("C-");
+      });
+    }
+
+    return pending.filter((queue) =>
+      [
+        queue.number,
+        queue.serviceName,
+        queue.visitorName,
+        queue.visitorPhone,
+        queue.visitorOrigin,
+        queue.visitorPurpose,
+      ].some((value) => value.toLowerCase().includes(keyword)),
+    );
+  }, [state?.pending, pendingSearch, pendingTab]);
   const [lastQueueId, setLastQueueId] = useState<number | null>(null);
   const isDataService = (serviceName: string) =>
     serviceName.toLowerCase().includes("permintaan data");
@@ -857,9 +901,48 @@ export default function LoketPage() {
             <h2 className="text-lg font-semibold text-zinc-900">
               Daftar Antrian Baru
             </h2>
-            <p className="text-xs uppercase tracking-[0.2em] text-zinc-500">
-              Total: {state?.pending?.length ?? 0}
-            </p>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <input
+                type="search"
+                value={pendingSearch}
+                onChange={(event) => setPendingSearch(event.target.value)}
+                placeholder="Cari nomor, nama, atau Umum..."
+                className="h-10 rounded-full border border-zinc-200 bg-white px-4 text-sm text-zinc-900 outline-none focus:border-amber-500"
+              />
+              <p className="text-xs uppercase tracking-[0.2em] text-zinc-500">
+                Total: {visiblePending.length}
+              </p>
+            </div>
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setPendingTab("BC");
+                setPendingSearch("");
+              }}
+              className={`inline-flex h-10 items-center justify-center rounded-full px-5 text-xs font-semibold transition ${
+                pendingTab === "BC"
+                  ? "bg-zinc-900 text-white"
+                  : "border border-zinc-300 bg-white text-zinc-700 hover:border-zinc-400"
+              }`}
+            >
+              Permintaan Data ({pendingCounts.bc})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPendingTab("A");
+                setPendingSearch("");
+              }}
+              className={`inline-flex h-10 items-center justify-center rounded-full px-5 text-xs font-semibold transition ${
+                pendingTab === "A"
+                  ? "bg-zinc-900 text-white"
+                  : "border border-zinc-300 bg-white text-zinc-700 hover:border-zinc-400"
+              }`}
+            >
+              Umum ({pendingCounts.a})
+            </button>
           </div>
           <div className="mt-4 overflow-auto">
             <table className="min-w-full text-left text-sm text-zinc-700">
@@ -875,8 +958,8 @@ export default function LoketPage() {
                 </tr>
               </thead>
               <tbody>
-                {state?.pending?.length ? (
-                  state.pending.map((queue) => (
+                {visiblePending.length ? (
+                  visiblePending.map((queue) => (
                     <tr key={queue.queueId} className="border-b border-zinc-100">
                       <td className="py-3 pr-4 font-semibold">
                         {queue.number}
@@ -969,7 +1052,11 @@ export default function LoketPage() {
                 ) : (
                   <tr>
                     <td className="py-4 text-sm text-zinc-500" colSpan={7}>
-                      Belum ada antrian baru.
+                      {pendingSearch.trim()
+                        ? "Tidak ada antrian yang cocok dengan pencarian."
+                        : pendingTab === "A"
+                          ? "Belum ada antrian A/Umum baru."
+                          : "Belum ada antrian B/C baru."}
                     </td>
                   </tr>
                 )}
