@@ -45,6 +45,10 @@ google/*.json
 # whatsapp media cache
 /public/whatsapp-media/
 
+# whatsapp assignment reminder state
+/.whatsapp-reminder-state.json
+/.whatsapp-reminder-groups.json
+
 # vercel
 .vercel
 
