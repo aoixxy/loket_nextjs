@@ -310,6 +310,49 @@ export default function HomePage() {
     window.location.reload();
   };
 
+  /* ── MODE PENGGANTI (tombol cepat di dashboard, hanya tanpa penugasan) ──
+   * Fungsinya sama dengan dropdown profil di AppNav: POST
+   * /api/auth/switch-mode dengan mode "staff". Bila user memang punya
+   * penugasan hari ini, API langsung mengalihkan ke loket/presensi.
+   * Bila tidak ada penugasan, API membalas needsSubstituteChoice +
+   * daftar loket, lalu panel role/loket di bawah ini muncul. */
+  const [substituteOpen, setSubstituteOpen] = useState(false);
+  const [substituteRole, setSubstituteRole] = useState<
+    "LAYANAN_PUBLIK" | "PERMINTAAN_DATA"
+  >("LAYANAN_PUBLIK");
+  const [substituteCounterId, setSubstituteCounterId] = useState("");
+  const [counters, setCounters] = useState<{ id: number; name: string }[]>([]);
+  const [substituting, setSubstituting] = useState(false);
+  const [substituteError, setSubstituteError] = useState<string | null>(null);
+
+  const requestSubstitute = async (extra?: {
+    substituteRole?: "LAYANAN_PUBLIK" | "PERMINTAAN_DATA";
+    counterId?: number;
+  }) => {
+    setSubstituteError(null);
+    setSubstituting(true);
+    const res = await fetch("/api/auth/switch-mode", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "staff", ...(extra ?? {}) }),
+    });
+    const data = await res.json().catch(() => ({}));
+    setSubstituting(false);
+
+    if (!res.ok) {
+      if (data.needsSubstituteChoice) {
+        setSubstituteOpen(true);
+        setCounters(Array.isArray(data.counters) ? data.counters : []);
+        return;
+      }
+      setSubstituteOpen(true);
+      setSubstituteError(data.error ?? "Gagal masuk mode pengganti");
+      return;
+    }
+
+    window.location.href = data.redirect ?? "/";
+  };
+
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-zinc-50">
@@ -493,10 +536,148 @@ export default function HomePage() {
 
         {/* Menu grid */}
         <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {profile.role === null ? (
+            <button
+              type="button"
+              disabled={substituting}
+              onClick={() => requestSubstitute()}
+              className="group relative overflow-hidden rounded-2xl border-2 border-amber-200 bg-white p-6 text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-300 hover:shadow-md disabled:cursor-wait disabled:opacity-70"
+            >
+              <div className="absolute inset-y-0 left-0 w-1 rounded-l-2xl bg-gradient-to-b from-amber-500 to-orange-600" />
+              <div className="flex items-start gap-4">
+                <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 text-2xl shadow-sm">
+                  🔁
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-sm font-bold text-zinc-900">Mode Pengganti</h2>
+                  <p className="mt-1 text-xs leading-relaxed text-zinc-500">
+                    Masuk cepat sebagai pengganti petugas yang tidak bisa hadir
+                    (Layanan Publik atau Permintaan Data).
+                  </p>
+                </div>
+              </div>
+              <div className="mt-4 flex items-center gap-1 text-xs font-semibold text-amber-600 transition-all group-hover:text-amber-700">
+                {substituting ? "Memproses…" : "Pilih role & loket"}
+                <svg
+                  className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                  strokeWidth={2.5}
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3"
+                  />
+                </svg>
+              </div>
+            </button>
+          ) : null}
           {menuItems.map((item) => (
             <MenuCard key={item.href + item.title} item={item} />
           ))}
         </section>
+
+        {/* Panel pengganti: muncul setelah API minta role + loket */}
+        {profile.role === null && substituteOpen ? (
+          <section className="mt-6 rounded-3xl border border-amber-300 bg-amber-50/80 p-6 shadow-sm">
+            <div className="flex items-start gap-3">
+              <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 text-lg">
+                🔁
+              </span>
+              <div>
+                <h3 className="text-sm font-bold text-amber-900">Mode Pengganti</h3>
+                <p className="mt-1 text-xs leading-relaxed text-amber-800">
+                  Anda belum punya penugasan hari ini. Pilih role dan loket yang
+                  akan Anda gantikan, lalu tekan tombol di bawah.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 grid gap-4 sm:grid-cols-2">
+              <label className="block">
+                <span className="text-[11px] font-bold uppercase tracking-widest text-amber-800">
+                  Role pengganti
+                </span>
+                <select
+                  value={substituteRole}
+                  onChange={(e) =>
+                    setSubstituteRole(
+                      e.target.value as "LAYANAN_PUBLIK" | "PERMINTAAN_DATA",
+                    )
+                  }
+                  className="mt-2 w-full rounded-xl border border-amber-200 bg-white px-3 py-2.5 text-sm text-zinc-800"
+                >
+                  <option value="LAYANAN_PUBLIK">Layanan Publik</option>
+                  <option value="PERMINTAAN_DATA">Permintaan Data</option>
+                </select>
+              </label>
+
+              {substituteRole === "LAYANAN_PUBLIK" ? (
+                <label className="block">
+                  <span className="text-[11px] font-bold uppercase tracking-widest text-amber-800">
+                    Loket
+                  </span>
+                  <select
+                    value={substituteCounterId}
+                    onChange={(e) => setSubstituteCounterId(e.target.value)}
+                    className="mt-2 w-full rounded-xl border border-amber-200 bg-white px-3 py-2.5 text-sm text-zinc-800"
+                  >
+                    <option value="">Pilih loket</option>
+                    {counters.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+            </div>
+
+            {substituteError ? (
+              <p className="mt-3 text-xs font-semibold text-rose-600">
+                {substituteError}
+              </p>
+            ) : null}
+
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={substituting}
+                onClick={() => {
+                  if (
+                    substituteRole === "LAYANAN_PUBLIK" &&
+                    !substituteCounterId
+                  ) {
+                    setSubstituteError("Pilih loket terlebih dahulu.");
+                    return;
+                  }
+                  requestSubstitute({
+                    substituteRole,
+                    ...(substituteRole === "LAYANAN_PUBLIK"
+                      ? { counterId: Number(substituteCounterId) }
+                      : {}),
+                  });
+                }}
+                className="inline-flex h-11 items-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 px-5 text-sm font-bold text-white shadow-sm transition hover:shadow-md disabled:cursor-wait disabled:opacity-70"
+              >
+                {substituting ? "Memproses…" : "Pakai mode pengganti"}
+              </button>
+              <button
+                type="button"
+                disabled={substituting}
+                onClick={() => {
+                  setSubstituteOpen(false);
+                  setSubstituteError(null);
+                }}
+                className="inline-flex h-11 items-center rounded-xl border border-amber-200 bg-white px-5 text-sm font-semibold text-amber-700 transition hover:border-amber-300"
+              >
+                Batal
+              </button>
+            </div>
+          </section>
+        ) : null}
 
         {/* Footer */}
         <footer className="mt-auto pt-12 text-center text-xs text-zinc-400">

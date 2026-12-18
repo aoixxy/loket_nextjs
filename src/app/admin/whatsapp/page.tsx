@@ -22,6 +22,27 @@ type WhatsAppStatus = {
   }[];
 };
 
+type ReminderGroup = { jid: string; name: string | null };
+
+type ReminderInfo = {
+  enabled: boolean;
+  leadMinutes: number;
+  status: WhatsAppStatus["status"];
+  envGroup: string | null;
+  selectedGroups: ReminderGroup[];
+  availableGroups: { id: string; name: string }[];
+  groupsError: string | null;
+};
+
+/** Menambah suffix @g.us bila JID grup diisi tanpa suffix. */
+function normalizeGroupJid(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  if (trimmed.includes("@")) return trimmed;
+  if (trimmed.includes("-")) return `${trimmed}@g.us`;
+  return trimmed;
+}
+
 const statusLabels: Record<WhatsAppStatus["status"], string> = {
   idle: "Belum login",
   connecting: "Menghubungkan",
@@ -41,6 +62,17 @@ export default function WhatsAppAdminPage() {
   const [message, setMessage] = useState("");
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [sendState, setSendState] = useState<string | null>(null);
+  const [reminderInfo, setReminderInfo] = useState<ReminderInfo | null>(null);
+  const [reminderState, setReminderState] = useState<string | null>(null);
+  const [reminderBusy, setReminderBusy] = useState(false);
+
+  // Modal "Atur Grup"
+  const [groupModalOpen, setGroupModalOpen] = useState(false);
+  const [groupSearch, setGroupSearch] = useState("");
+  const [groupSelection, setGroupSelection] = useState<string[]>([]);
+  const [manualJid, setManualJid] = useState("");
+  const [groupSaving, setGroupSaving] = useState(false);
+  const [groupError, setGroupError] = useState<string | null>(null);
 
   const loadStatus = async () => {
     const response = await fetch("/api/admin/whatsapp/status", {
@@ -55,14 +87,122 @@ export default function WhatsAppAdminPage() {
     setLoading(false);
   };
 
+  const loadReminderInfo = async () => {
+    const response = await fetch("/api/admin/whatsapp/assignment-reminder", {
+      cache: "no-store",
+    });
+    if (!response.ok) return;
+    setReminderInfo(await response.json());
+  };
+
   useEffect(() => {
     const initialLoad = setTimeout(() => void loadStatus(), 0);
     const timer = setInterval(() => void loadStatus(), 2500);
+    const reminderInitial = setTimeout(() => void loadReminderInfo(), 0);
     return () => {
       clearTimeout(initialLoad);
       clearInterval(timer);
+      clearTimeout(reminderInitial);
     };
   }, []);
+
+  const runReminder = async (shift: "PAGI" | "SIANG", mode: "preview" | "send") => {
+    setReminderState(null);
+    setReminderBusy(true);
+    const response = await fetch("/api/admin/whatsapp/assignment-reminder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ shift, preview: mode === "preview" }),
+    });
+    setReminderBusy(false);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      setReminderState(data.error ?? "Gagal memproses pengingat.");
+      return;
+    }
+    if (mode === "preview") {
+      setReminderState(`Pratinjau shift ${shift} (${data.count} petugas):\n\n${data.message}`);
+    } else {
+      const targets = Array.isArray(data.targets) ? data.targets.join(", ") : "";
+      setReminderState(
+        `Pengingat shift ${shift} terkirim ke ${data.targets?.length ?? 0} grup (${data.count} petugas).\n${targets}`,
+      );
+    }
+  };
+
+  const openGroupModal = () => {
+    setGroupSelection((reminderInfo?.selectedGroups ?? []).map((g) => g.jid));
+    setGroupSearch("");
+    setManualJid("");
+    setGroupError(null);
+    setGroupModalOpen(true);
+  };
+
+  const toggleGroupSelection = (jid: string) => {
+    setGroupSelection((prev) =>
+      prev.includes(jid) ? prev.filter((item) => item !== jid) : [...prev, jid],
+    );
+  };
+
+  const addManualGroup = () => {
+    const jid = normalizeGroupJid(manualJid);
+    if (!jid) {
+      setGroupError("Masukkan JID grup.");
+      return;
+    }
+    if (!jid.includes("@")) {
+      setGroupError("JID grup tidak valid.");
+      return;
+    }
+    setGroupSelection((prev) => (prev.includes(jid) ? prev : [...prev, jid]));
+    setManualJid("");
+    setGroupError(null);
+  };
+
+  const saveGroups = async () => {
+    setGroupSaving(true);
+    setGroupError(null);
+    const nameFor = (jid: string) =>
+      reminderInfo?.availableGroups.find((g) => g.id === jid)?.name ?? null;
+    const response = await fetch("/api/admin/whatsapp/assignment-reminder", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        groups: groupSelection.map((jid) => ({ jid, name: nameFor(jid) })),
+      }),
+    });
+    setGroupSaving(false);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      setGroupError(data.error ?? "Gagal menyimpan grup.");
+      return;
+    }
+    await loadReminderInfo();
+    setGroupModalOpen(false);
+  };
+
+  const groupOptions = useMemo(() => {
+    const map = new Map<string, { id: string; name: string }>();
+    for (const group of reminderInfo?.availableGroups ?? []) {
+      map.set(group.id, group);
+    }
+    for (const group of reminderInfo?.selectedGroups ?? []) {
+      if (!map.has(group.jid)) {
+        map.set(group.jid, { id: group.jid, name: group.name ?? group.jid });
+      }
+    }
+    return [...map.values()];
+  }, [reminderInfo]);
+
+  const filteredGroupOptions = useMemo(() => {
+    const needle = groupSearch.trim().toLowerCase();
+    if (!needle) return groupOptions;
+    return groupOptions.filter(
+      (group) =>
+        group.name.toLowerCase().includes(needle) ||
+        group.id.toLowerCase().includes(needle),
+    );
+  }, [groupOptions, groupSearch]);
 
   const badgeClass = useMemo(() => {
     if (!status) return "bg-zinc-100 text-zinc-600";
@@ -303,6 +443,95 @@ export default function WhatsAppAdminPage() {
         </section>
 
         <section className="rounded-2xl border border-white/70 bg-white/90 p-5 shadow-sm">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-zinc-950">Pengingat penugasan loket</h2>
+              <p className="mt-1 text-xs leading-5 text-zinc-500">
+                Info petugas dikirim otomatis ke grup {reminderInfo?.leadMinutes ?? 30} menit
+                sebelum shift dimulai.
+              </p>
+            </div>
+            <span
+              className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                reminderInfo?.enabled
+                  ? "bg-emerald-50 text-emerald-700"
+                  : "bg-zinc-100 text-zinc-500"
+              }`}
+            >
+              {reminderInfo?.enabled ? "Aktif" : "Nonaktif"}
+            </span>
+          </div>
+
+          <div className="mt-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-zinc-400">
+                Grup tujuan
+              </p>
+              <button
+                type="button"
+                onClick={openGroupModal}
+                className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[11px] font-bold text-zinc-700 shadow-sm transition hover:border-zinc-300"
+              >
+                Atur Grup
+              </button>
+            </div>
+            {reminderInfo?.selectedGroups?.length ? (
+              <ul className="mt-2 flex flex-col gap-1">
+                {reminderInfo.selectedGroups.map((group) => (
+                  <li
+                    key={group.jid}
+                    className="truncate text-[11px] font-semibold text-zinc-700"
+                  >
+                    {group.name || group.jid}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-2 text-[11px] text-zinc-400">
+                Belum ada grup tujuan. Klik &quot;Atur Grup&quot;.
+              </p>
+            )}
+          </div>
+
+          <div className="mt-3 grid gap-2">
+            {(["PAGI", "SIANG"] as const).map((shift) => (
+              <div
+                key={shift}
+                className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-2"
+              >
+                <span className="text-xs font-bold text-zinc-700">
+                  Shift {shift === "PAGI" ? "Pagi" : "Siang"}
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void runReminder(shift, "preview")}
+                    disabled={reminderBusy}
+                    className="h-8 rounded-lg border border-zinc-200 bg-white px-3 text-[11px] font-bold text-zinc-700 transition hover:border-zinc-300 disabled:opacity-50"
+                  >
+                    Pratinjau
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void runReminder(shift, "send")}
+                    disabled={reminderBusy || status?.status !== "connected"}
+                    className="h-8 rounded-lg bg-zinc-950 px-3 text-[11px] font-bold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:bg-zinc-300"
+                  >
+                    Kirim
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {reminderState ? (
+            <pre className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-zinc-50 px-3 py-2 text-[11px] leading-5 text-zinc-700">
+              {reminderState}
+            </pre>
+          ) : null}
+        </section>
+
+        <section className="rounded-2xl border border-white/70 bg-white/90 p-5 shadow-sm">
           <h2 className="text-sm font-bold text-zinc-950">Pesan masuk terbaru</h2>
           <div className="mt-4 flex max-h-[360px] flex-col gap-3 overflow-auto">
             {status?.messages?.length ? (
@@ -346,6 +575,134 @@ export default function WhatsAppAdminPage() {
           </div>
         </section>
       </aside>
+
+      {groupModalOpen ? (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-auto bg-black/40 p-6 pt-[8vh] backdrop-blur-sm">
+          <div className="w-full max-w-lg rounded-2xl border border-white/80 bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-zinc-100 px-6 py-4">
+              <h2 className="text-base font-bold text-zinc-900">Atur Grup Pengingat</h2>
+              <button
+                type="button"
+                onClick={() => setGroupModalOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-600"
+                aria-label="Tutup"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="px-6 py-5">
+              <label className="text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-400">
+                Cari grup
+              </label>
+              <input
+                value={groupSearch}
+                onChange={(event) => setGroupSearch(event.target.value)}
+                placeholder="Cari nama atau JID grup..."
+                className="mt-1.5 w-full rounded-xl border border-zinc-200 bg-white px-3 py-2.5 text-sm text-zinc-900 outline-none transition focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+              />
+
+              <div className="mt-3 max-h-64 overflow-y-auto rounded-xl border border-zinc-200">
+                {filteredGroupOptions.length ? (
+                  filteredGroupOptions.map((group) => {
+                    const checked = groupSelection.includes(group.id);
+                    return (
+                      <button
+                        key={group.id}
+                        type="button"
+                        onClick={() => toggleGroupSelection(group.id)}
+                        className="flex w-full items-center gap-3 border-b border-zinc-50 px-3 py-2.5 text-left transition last:border-0 hover:bg-blue-50"
+                      >
+                        <span
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                            checked
+                              ? "border-blue-600 bg-blue-600 text-white"
+                              : "border-zinc-300 bg-white"
+                          }`}
+                        >
+                          {checked ? (
+                            <svg className="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={3}>
+                              <path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" />
+                            </svg>
+                          ) : null}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium text-zinc-800">
+                            {group.name || group.id}
+                          </span>
+                          <span className="block truncate font-mono text-[10px] text-zinc-400">
+                            {group.id}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })
+                ) : (
+                  <p className="px-3 py-5 text-center text-xs text-zinc-400">
+                    {status?.status === "connected"
+                      ? "Grup tidak ditemukan."
+                      : "Hubungkan WhatsApp untuk memuat daftar grup, atau isi JID manual di bawah."}
+                  </p>
+                )}
+              </div>
+
+              <div className="mt-4">
+                <label className="text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-400">
+                  Tambah JID manual
+                </label>
+                <div className="mt-1.5 flex gap-2">
+                  <input
+                    value={manualJid}
+                    onChange={(event) => setManualJid(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        addManualGroup();
+                      }
+                    }}
+                    placeholder="1203630xxxxxxxxx@g.us"
+                    className="min-w-0 flex-1 rounded-xl border border-zinc-200 bg-white px-3 py-2.5 font-mono text-xs text-zinc-900 outline-none transition focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={addManualGroup}
+                    className="shrink-0 rounded-xl border border-zinc-200 bg-white px-4 text-xs font-bold text-zinc-700 shadow-sm transition hover:border-zinc-300"
+                  >
+                    Tambah
+                  </button>
+                </div>
+              </div>
+
+              {groupError ? (
+                <p className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                  {groupError}
+                </p>
+              ) : null}
+            </div>
+
+            <div className="flex items-center justify-between gap-4 border-t border-zinc-100 px-6 py-4">
+              <p className="text-xs text-zinc-400">{groupSelection.length} grup dipilih</p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setGroupModalOpen(false)}
+                  className="inline-flex h-10 items-center rounded-xl border border-zinc-200 bg-white px-5 text-xs font-semibold text-zinc-600 transition hover:border-zinc-300 hover:text-zinc-900"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void saveGroups()}
+                  disabled={groupSaving}
+                  className="inline-flex h-10 items-center rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-6 text-xs font-bold text-white shadow-sm transition hover:shadow-md disabled:cursor-not-allowed disabled:from-zinc-400 disabled:to-zinc-400"
+                >
+                  {groupSaving ? "Menyimpan..." : "Simpan"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </main>
   );
 }

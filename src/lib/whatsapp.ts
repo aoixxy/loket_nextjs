@@ -256,6 +256,31 @@ class WhatsAppManager {
     this.touch();
   }
 
+  async waitUntilConnected(timeoutMs = 30_000) {
+    await this.ensureStarted();
+    const deadline = Date.now() + timeoutMs;
+    while (this.status !== "connected") {
+      if (Date.now() >= deadline) {
+        throw new Error("WhatsApp belum terhubung (timeout).");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+
+  async listGroups() {
+    await this.ensureStarted();
+    if (!this.socket || this.status !== "connected") {
+      throw new Error("WhatsApp belum terhubung.");
+    }
+    const groups = await this.socket.groupFetchAllParticipating();
+    return Object.values(groups)
+      .map((group) => ({
+        id: group.id,
+        name: group.subject || group.id,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
   async logout(clearSession = false) {
     try {
       await this.socket?.logout();
