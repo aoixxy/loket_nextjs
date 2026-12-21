@@ -44,6 +44,7 @@ docker compose --profile localdb up --build
 ## Repository Layout
 
 - `middleware.ts` — Route & API authorization for `/loket`, `/admin`, `/attendance`, `/online-requests`, `/whatsapp`, `/profile`, `/rekap-saya`, and protected `/api/*` endpoints.
+- `instrumentation.ts` — Next.js Node.js startup hook (`register()`). Auto-starts WhatsApp (Baileys) and the assignment-reminder scheduler when enabled.
 - `src/app/` — App Router pages and API route handlers (`src/app/api/**`).
   - Public/kiosk/display: `/kiosk`, `/display`, `/rating`, `/login`
   - Officer pages: `/loket/[id]`, `/attendance`, `/online-requests`, `/whatsapp`, `/rekap-saya`, `/profile`
@@ -56,10 +57,51 @@ docker compose --profile localdb up --build
   - `realtime.ts` — Rebuilds today's queue snapshot from MySQL and pushes to Firebase RTDB
   - `firebase-admin.ts` / `firebase-client.ts` — Firebase initialization (safe no-op if unconfigured)
   - `whatsapp.ts` — Baileys socket lifecycle, QR state, in-memory message store, media handling
+  - `assignment-reminder.ts` & `assignment-reminder-message.ts` — Shift assignment reminder scheduler, group target resolution (`WhatsAppReminderGroup` DB table + `WHATSAPP_ASSIGNMENT_GROUP` env fallback), and message formatting
   - `google-sheets.ts` — Service-account JWT auth + Google Sheets read/append
   - `my-recap.ts`, `staff-evaluation.ts` — Officer recap and evaluation logic
 - `prisma/` — `schema.prisma`, `migrations/`, and `seed.js`
 - `scripts/` — `docker-entrypoint.sh` and `migrate-admin-levels.js`
+
+## System Architecture
+
+### 1. High-Level Request & Data Flow
+- **Client UI (Next.js App Router + React 19 + Tailwind CSS v4)** communicates with **Next.js Route Handlers (`src/app/api/**`)** over HTTP/JSON.
+- **Auth & Routing (`middleware.ts`)** validates the `loket_session` HTTP-only JWT cookie on protected pages and API routes before requests reach handlers.
+- **Primary Persistence (MySQL + Prisma ORM)** stores all transactional and master data (`User`, `Service`, `Counter`, `Queue`, `Visitor`, `Rating`, `SecurityOfficer`, `Assignment`, `Attendance`, `ShiftSetting`, `WhatsAppReminderGroup`).
+- **Realtime Broadcast (Firebase RTDB)** acts as a push layer for `/display` and `/loket/[id]`. MySQL remains the source of truth; `pushRealtimeState()` rebuilds today's snapshot from MySQL and writes to RTDB ref `"state"`. When Firebase is unconfigured locally, `/display` can fall back to polling `/api/queue/current` via `NEXT_PUBLIC_DISPLAY_POLL_FALLBACK="1"`.
+
+### 2. Authentication & RBAC Architecture
+- **Stateless JWT (`src/lib/auth.ts`)**: HS256 token signed with `AUTH_SECRET`, stored in `loket_session` cookie.
+- **Roles & `AdminLevel`**:
+  - `User.adminLevel`: `SUPER_ADMIN` | `ADMIN_PENILAIAN` | `ADMIN_OPERASIONAL` | `null`.
+  - `SessionPayload.role`: `"ADMIN"` | `"LAYANAN_PUBLIK"` | `"PERMINTAAN_DATA"` | `null`.
+- **Login Flow (`/api/auth/login`)**:
+  - `ADMIN_PENILAIAN` logs in directly with `role: "ADMIN"` (accesses `/admin/penilaian-petugas` only).
+  - `SUPER_ADMIN`, `ADMIN_OPERASIONAL`, and regular officers log in as officers by default: the handler checks today's `Assignment` (matching active/eligible shifts in `Asia/Jakarta` or open `Attendance` check-in).
+  - `SUPER_ADMIN` and `ADMIN_OPERASIONAL` switch between officer mode, admin mode, or substitute mode via `POST /api/auth/switch-mode` from `/profile`.
+
+### 3. Queue & Counter Operations
+- **Kiosk (`/kiosk` -> `POST /api/queue/generate`)**: Creates `Visitor` + `Queue` (`PENDING`), pushes realtime state, and optionally sends a WhatsApp notification (`WHATSAPP_NOTIFY_QUEUE_CREATED="1"`).
+- **Counter (`/loket/[id]`)**:
+  - `POST /api/queue/call` transitions `PENDING` -> `CALLED`, assigns `counterId` and officer, pushes realtime state, and optionally notifies visitor via WhatsApp (`WHATSAPP_NOTIFY_QUEUE_CALLED="1"`).
+  - `POST /api/queue/complete` transitions `CALLED` -> `COMPLETED` and can append `Permintaan Data` rows to Google Sheets when `GOOGLE_SHEETS_ENABLED="1"`.
+  - `POST /api/queue/update-service` & `POST /api/queue/update-staff-purpose` update service/purpose details and refresh realtime state.
+- **Rating (`/rating` -> `POST /api/rating`)**: Records overall score + per-officer scores (`publicOfficerScore`, `dataOfficerScore`, `securityOfficerScore`) linked 1:1 to `Queue`.
+
+### 4. Attendance, Assignments & Recaps
+- **Assignments (`Assignment`)**: Daily shift (`PAGI` | `SIANG`) and role (`LAYANAN_PUBLIK` | `PERMINTAAN_DATA`) schedules, manageable via `/admin/assignments` including Excel import.
+- **Attendance (`/attendance`, `/api/attendance/*`)**: Check-in/check-out per shift & role with configurable shift windows and early check-in buffer (`ShiftSetting`).
+- **Recaps & Evaluation**: `/rekap-saya` (`src/lib/my-recap.ts`) for officer self-recap/export, `/admin/attendance-recap`, `/admin/rating-recap`, `/admin/visitors`, and `/admin/penilaian-petugas` (`src/lib/staff-evaluation.ts`).
+
+### 5. WhatsApp & Assignment Reminder Architecture
+- **Baileys Socket (`src/lib/whatsapp.ts`)**: Runs as a singleton in the Node.js process, storing auth credentials in `WHATSAPP_AUTH_DIR` (`.baileys_auth/`), media cache in `WHATSAPP_MEDIA_DIR` (`public/whatsapp-media/`), and chat history in process memory.
+- **Startup Hook (`instrumentation.ts`)**: On Node.js server boot, if `WHATSAPP_ASSIGNMENT_REMINDER="1"` or `WHATSAPP_AUTO_START="1"`, initializes the Baileys socket and starts the reminder scheduler.
+- **Reminder Scheduler (`src/lib/assignment-reminder.ts`)**: Polls every `WHATSAPP_ASSIGNMENT_REMINDER_POLL_MS` (min 30s, default 60s), checks `ShiftSetting` start times, and sends a formatted roster (`src/lib/assignment-reminder-message.ts`) within `WHATSAPP_ASSIGNMENT_REMINDER_MINUTES` (default 30 min) before shift start. Target groups come from `WhatsAppReminderGroup` in MySQL with fallback to `WHATSAPP_ASSIGNMENT_GROUP`. Deduplication is persisted in `.whatsapp-reminder-state.json`.
+
+### 6. Google Sheets Integration (`src/lib/google-sheets.ts`)
+- Uses a Google Service Account (`GOOGLE_SHEETS_CLIENT_EMAIL`, `GOOGLE_SHEETS_PRIVATE_KEY`) to mint RS256 JWTs via `jose` and exchange them for OAuth2 access tokens.
+- Powers `/online-requests` (`GET/POST /api/sheets/online-requests`) and optional append-on-complete sync.
 
 ## Critical Architecture Rules & Gotchas
 
