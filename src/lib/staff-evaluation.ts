@@ -134,7 +134,11 @@ export async function getStaffEvaluation(month: { value: string; start: Date; en
     };
   }).sort((a, b) => a.nama.localeCompare(b.nama, "id-ID"));
   const maxTotal = items.reduce((max, item) => Math.max(max, item.totalLayanan), 0);
-  for (const item of items) item.kinerjaSkor = maxTotal ? Number(((item.totalLayanan / maxTotal) * 100).toFixed(1)) : 0;
+  // Rumus Nilai Kinerja dari Lembar Kerja Kinerja Petugas Pelayanan Publik:
+  // proporsi = total / total semua petugas, konversi 100 = proporsi / proporsi tertinggi * 100,
+  // nilai kinerja = konversi 100 * 0,3 + 70. Disederhanakan menjadi 70 + 30 * (total / total tertinggi),
+  // sehingga nilai minimum tanpa layanan = 70 dan petugas dengan total tertinggi = 100.
+  for (const item of items) item.kinerjaSkor = maxTotal ? Number((70 + (item.totalLayanan / maxTotal) * 30).toFixed(2)) : 70;
   return { month: month.value, role, maxTotal, items };
 }
 

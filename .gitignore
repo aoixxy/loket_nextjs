@@ -48,6 +48,7 @@ google/*.json
 # whatsapp assignment reminder state
 /.whatsapp-reminder-state.json
 /.whatsapp-reminder-groups.json
+/.whatsapp-reminder-config.json
 
 # vercel
 .vercel

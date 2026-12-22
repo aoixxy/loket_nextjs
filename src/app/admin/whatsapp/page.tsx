@@ -65,6 +65,11 @@ export default function WhatsAppAdminPage() {
   const [reminderInfo, setReminderInfo] = useState<ReminderInfo | null>(null);
   const [reminderState, setReminderState] = useState<string | null>(null);
   const [reminderBusy, setReminderBusy] = useState(false);
+  const [reminderEnabled, setReminderEnabled] = useState(false);
+  const [reminderLead, setReminderLead] = useState("30");
+  const [reminderSaving, setReminderSaving] = useState(false);
+  const [reminderConfigState, setReminderConfigState] = useState<string | null>(null);
+  const [reminderOpen, setReminderOpen] = useState(false);
 
   // Modal "Atur Grup"
   const [groupModalOpen, setGroupModalOpen] = useState(false);
@@ -92,7 +97,39 @@ export default function WhatsAppAdminPage() {
       cache: "no-store",
     });
     if (!response.ok) return;
-    setReminderInfo(await response.json());
+    const data = await response.json();
+    setReminderInfo(data);
+    setReminderEnabled(Boolean(data.enabled));
+    setReminderLead(String(data.leadMinutes ?? 30));
+  };
+
+  const saveReminderSettings = async () => {
+    setReminderConfigState(null);
+    const lead = Number(reminderLead);
+    if (!Number.isInteger(lead) || lead < 1 || lead > 1440) {
+      setReminderConfigState("Lead time harus antara 1 dan 1440 menit.");
+      return;
+    }
+    setReminderSaving(true);
+    const response = await fetch("/api/admin/whatsapp/assignment-reminder", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: reminderEnabled, leadMinutes: lead }),
+    });
+    setReminderSaving(false);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      setReminderConfigState(data.error ?? "Gagal menyimpan pengaturan pengingat.");
+      return;
+    }
+    const nextEnabled = Boolean(data.enabled ?? reminderEnabled);
+    const nextLead = Number(data.leadMinutes ?? lead);
+    setReminderEnabled(nextEnabled);
+    setReminderLead(String(nextLead));
+    setReminderInfo((prev) =>
+      prev ? { ...prev, enabled: nextEnabled, leadMinutes: nextLead } : prev,
+    );
+    setReminderConfigState("Pengaturan pengingat tersimpan.");
   };
 
   useEffect(() => {
@@ -444,22 +481,86 @@ export default function WhatsAppAdminPage() {
 
         <section className="rounded-2xl border border-white/70 bg-white/90 p-5 shadow-sm">
           <div className="flex items-start justify-between gap-3">
-            <div>
+            <button
+              type="button"
+              onClick={() => setReminderOpen((prev) => !prev)}
+              aria-expanded={reminderOpen}
+              className="min-w-0 flex-1 text-left"
+            >
               <h2 className="text-sm font-bold text-zinc-950">Pengingat penugasan loket</h2>
               <p className="mt-1 text-xs leading-5 text-zinc-500">
                 Info petugas dikirim otomatis ke grup {reminderInfo?.leadMinutes ?? 30} menit
                 sebelum shift dimulai.
               </p>
+            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              <span
+                className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                  reminderEnabled
+                    ? "bg-emerald-50 text-emerald-700"
+                    : "bg-zinc-100 text-zinc-500"
+                }`}
+              >
+                {reminderEnabled ? "Aktif" : "Nonaktif"}
+              </span>
+              <button
+                type="button"
+                onClick={() => setReminderOpen((prev) => !prev)}
+                aria-expanded={reminderOpen}
+                className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-bold text-zinc-700 hover:border-zinc-300"
+              >
+                {reminderOpen ? "Tutup ▲" : "Atur ▼"}
+              </button>
             </div>
-            <span
-              className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                reminderInfo?.enabled
-                  ? "bg-emerald-50 text-emerald-700"
-                  : "bg-zinc-100 text-zinc-500"
-              }`}
-            >
-              {reminderInfo?.enabled ? "Aktif" : "Nonaktif"}
-            </span>
+          </div>
+
+          {reminderOpen ? (
+            <>
+
+          <div className="mt-3 flex flex-col gap-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+            <label className="flex cursor-pointer items-center justify-between gap-3">
+              <span className="text-xs font-semibold text-zinc-700">
+                Aktifkan pengingat otomatis
+              </span>
+              <input
+                type="checkbox"
+                checked={reminderEnabled}
+                onChange={(event) => setReminderEnabled(event.target.checked)}
+                className="h-4 w-4 accent-zinc-900"
+              />
+            </label>
+            <div>
+              <label className="text-[10px] font-bold uppercase tracking-[0.15em] text-zinc-400">
+                Kirim sebelum shift (menit)
+              </label>
+              <div className="mt-1.5 flex gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  max={1440}
+                  value={reminderLead}
+                  onChange={(event) => setReminderLead(event.target.value)}
+                  className="h-10 min-w-0 flex-1 rounded-xl border border-zinc-200 bg-white px-3 text-sm outline-none focus:border-blue-400"
+                />
+                <button
+                  type="button"
+                  onClick={() => void saveReminderSettings()}
+                  disabled={reminderSaving}
+                  className="h-10 shrink-0 rounded-xl bg-zinc-950 px-4 text-xs font-bold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:bg-zinc-300"
+                >
+                  {reminderSaving ? "Menyimpan..." : "Simpan"}
+                </button>
+              </div>
+              <p className="mt-2 text-[11px] leading-5 text-zinc-400">
+                Contoh: 30 berarti pengingat dikirim 30 menit sebelum shift
+                dimulai.
+              </p>
+              {reminderConfigState ? (
+                <p className="mt-2 rounded-lg bg-white px-3 py-2 text-[11px] font-semibold text-zinc-600">
+                  {reminderConfigState}
+                </p>
+              ) : null}
+            </div>
           </div>
 
           <div className="mt-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
@@ -528,6 +629,8 @@ export default function WhatsAppAdminPage() {
             <pre className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-zinc-50 px-3 py-2 text-[11px] leading-5 text-zinc-700">
               {reminderState}
             </pre>
+          ) : null}
+            </>
           ) : null}
         </section>
 

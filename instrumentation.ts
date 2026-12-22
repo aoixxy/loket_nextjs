@@ -18,12 +18,12 @@ export async function register() {
   }
 
   try {
-    const { isAssignmentReminderEnabled, startAssignmentReminderScheduler } =
+    const { getReminderConfig, startAssignmentReminderScheduler } =
       await import("@/lib/assignment-reminder");
 
-    const reminderEnabled = isAssignmentReminderEnabled();
+    const reminderConfig = await getReminderConfig();
     const shouldAutoStart =
-      reminderEnabled || process.env.WHATSAPP_AUTO_START === "1";
+      reminderConfig.enabled || process.env.WHATSAPP_AUTO_START === "1";
 
     if (shouldAutoStart) {
       const { getWhatsAppManager } = await import("@/lib/whatsapp");
@@ -34,9 +34,9 @@ export async function register() {
         });
     }
 
-    if (reminderEnabled) {
-      startAssignmentReminderScheduler();
-    }
+    // Selalu jalankan scheduler: status aktif dibaca dari file konfigurasi
+    // setiap tick, jadi pengingat bisa dinyalakan dari UI tanpa restart.
+    startAssignmentReminderScheduler();
   } catch (error) {
     console.error("[instrumentation] Gagal menginisialisasi fitur WhatsApp", error);
   }

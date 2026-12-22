@@ -17,8 +17,9 @@ import {
  * Pengingat penugasan loket.
  *
  * Mengirim info petugas yang akan bertugas ke sebuah GRUP WhatsApp beberapa
- * menit sebelum shift dimulai (default 30 menit). Grup tujuan dan pengaktifan
- * fitur diatur lewat env:
+ * menit sebelum shift dimulai (default 30 menit). Pengaktifan, lead time, dan
+ * grup tujuan diatur dari halaman /whatsapp dan disimpan di file JSON lokal
+ * (tanpa tabel DB). Env hanya dipakai sebagai fallback instalasi lama:
  *   WHATSAPP_ASSIGNMENT_REMINDER="1"
  *   WHATSAPP_ASSIGNMENT_GROUP="<id-grup>@g.us"
  *   WHATSAPP_ASSIGNMENT_REMINDER_MINUTES="30"   (opsional)
@@ -35,9 +36,19 @@ const parsePositiveInt = (value: string | undefined, fallback: number) => {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 };
 
-/** Berapa menit sebelum shift pengingat dikirim. Default 30 menit. */
+const MAX_LEAD_MINUTES = 1_440;
+
+const clampLeadMinutes = (value: unknown, fallback: number) => {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return fallback;
+  }
+  return Math.min(MAX_LEAD_MINUTES, Math.max(1, Math.floor(parsed)));
+};
+
+/** Berapa menit sebelum shift pengingat dikirim (fallback env). Default 30. */
 export const getReminderLeadMinutes = () =>
-  parsePositiveInt(process.env.WHATSAPP_ASSIGNMENT_REMINDER_MINUTES, 30);
+  clampLeadMinutes(process.env.WHATSAPP_ASSIGNMENT_REMINDER_MINUTES, 30);
 
 /** Interval pengecekan scheduler. Minimum 30 detik, default 60 detik. */
 export const getReminderPollMs = () =>
@@ -46,8 +57,80 @@ export const getReminderPollMs = () =>
     parsePositiveInt(process.env.WHATSAPP_ASSIGNMENT_REMINDER_POLL_MS, 60_000),
   );
 
+/** Status aktif pengingat (fallback env). */
 export const isAssignmentReminderEnabled = () =>
   process.env.WHATSAPP_ASSIGNMENT_REMINDER === "1";
+
+export type ReminderConfig = {
+  enabled: boolean;
+  leadMinutes: number;
+};
+
+/**
+ * Konfigurasi pengingat (aktif/nonaktif + lead time) disimpan di file JSON
+ * lokal agar bisa diatur dari UI tanpa mengubah skema database:
+ *   .whatsapp-reminder-config.json  (default)
+ *   WHATSAPP_REMINDER_CONFIG_FILE="<path>" (opsional)
+ * Bila file belum ada, nilai env dipakai sebagai fallback.
+ */
+const getConfigFilePath = () =>
+  path.resolve(
+    process.cwd(),
+    process.env.WHATSAPP_REMINDER_CONFIG_FILE ?? ".whatsapp-reminder-config.json",
+  );
+
+async function loadReminderConfigFromFile(): Promise<Partial<ReminderConfig>> {
+  try {
+    const raw = await fs.readFile(getConfigFilePath(), "utf8");
+    const parsed = JSON.parse(raw) as { enabled?: unknown; leadMinutes?: unknown };
+    const config: Partial<ReminderConfig> = {};
+    if (typeof parsed?.enabled === "boolean") {
+      config.enabled = parsed.enabled;
+    }
+    if (typeof parsed?.leadMinutes === "number" && Number.isFinite(parsed.leadMinutes)) {
+      config.leadMinutes = clampLeadMinutes(parsed.leadMinutes, 30);
+    }
+    return config;
+  } catch {
+    // File belum ada / rusak: pakai fallback env.
+    return {};
+  }
+}
+
+/** Konfigurasi pengingat aktif (file JSON, fallback env). */
+export async function getReminderConfig(): Promise<ReminderConfig> {
+  const fileConfig = await loadReminderConfigFromFile();
+  return {
+    enabled:
+      typeof fileConfig.enabled === "boolean"
+        ? fileConfig.enabled
+        : isAssignmentReminderEnabled(),
+    leadMinutes:
+      typeof fileConfig.leadMinutes === "number"
+        ? fileConfig.leadMinutes
+        : getReminderLeadMinutes(),
+  };
+}
+
+/** Menyimpan sebagian/seluruh konfigurasi pengingat ke file JSON. */
+export async function saveReminderConfig(
+  patch: Partial<ReminderConfig>,
+): Promise<ReminderConfig> {
+  const current = await getReminderConfig();
+  const next: ReminderConfig = {
+    enabled: typeof patch.enabled === "boolean" ? patch.enabled : current.enabled,
+    leadMinutes:
+      patch.leadMinutes !== undefined
+        ? clampLeadMinutes(patch.leadMinutes, current.leadMinutes)
+        : current.leadMinutes,
+  };
+  await fs.writeFile(
+    getConfigFilePath(),
+    JSON.stringify(next, null, 2),
+    "utf8",
+  );
+  return next;
+}
 
 /** Grup tujuan dari env (fallback bila belum diatur lewat web). */
 export const getEnvAssignmentGroupTarget = () =>
@@ -69,14 +152,17 @@ const getGroupsFilePath = () =>
     process.env.WHATSAPP_REMINDER_GROUPS_FILE ?? ".whatsapp-reminder-groups.json",
   );
 
-async function loadReminderGroupsFromFile(): Promise<ReminderGroup[]> {
+async function loadReminderGroupsFromFile(): Promise<{
+  found: boolean;
+  groups: ReminderGroup[];
+}> {
   try {
     const raw = await fs.readFile(getGroupsFilePath(), "utf8");
     const parsed = JSON.parse(raw) as { groups?: unknown };
     if (!Array.isArray(parsed?.groups)) {
-      return [];
+      return { found: true, groups: [] };
     }
-    return parsed.groups
+    const groups = parsed.groups
       .filter(
         (item): item is { jid: string; name?: string | null } =>
           typeof item?.jid === "string" && item.jid.trim().includes("@"),
@@ -86,17 +172,18 @@ async function loadReminderGroupsFromFile(): Promise<ReminderGroup[]> {
         name:
           typeof item.name === "string" && item.name.trim() ? item.name.trim() : null,
       }));
+    return { found: true, groups };
   } catch {
-    // File belum ada / rusak: mulai dari kosong, lalu pakai fallback env.
-    return [];
+    // File belum ada / rusak: pakai fallback env.
+    return { found: false, groups: [] };
   }
 }
 
 /** Grup tujuan pengingat yang sedang aktif. */
 export async function getSelectedReminderGroups(): Promise<ReminderGroup[]> {
-  const rows = await loadReminderGroupsFromFile();
-  if (rows.length) {
-    return rows;
+  const { found, groups } = await loadReminderGroupsFromFile();
+  if (found) {
+    return groups;
   }
   const envJid = getEnvAssignmentGroupTarget();
   return envJid ? [{ jid: envJid, name: null }] : [];
@@ -137,6 +224,7 @@ export async function buildAssignmentReminder(
 ): Promise<AssignmentReminderPreview | null> {
   const settings = await getShiftSettings();
   const setting = settings.find((item) => item.shift === shift);
+  const config = await getReminderConfig();
 
   const assignments = await prisma.assignment.findMany({
     where: {
@@ -169,7 +257,7 @@ export async function buildAssignmentReminder(
     date: dayStart.setZone(APP_TIMEZONE),
     startTime: setting?.startTime ?? null,
     endTime: setting?.endTime ?? null,
-    leadMinutes: getReminderLeadMinutes(),
+    leadMinutes: config.leadMinutes,
     publicOfficers,
     dataOfficers,
   });
@@ -260,13 +348,14 @@ async function saveSentKeys(keys: Set<string>) {
  * per hari (dilacak lewat file state agar tidak terkirim ganda saat restart).
  */
 export async function runAssignmentReminderCheck() {
-  if (!isAssignmentReminderEnabled()) {
+  const config = await getReminderConfig();
+  if (!config.enabled) {
     return { checked: 0, sent: 0 };
   }
 
   const now = getNowInAppTimezone();
   const settings = await getShiftSettings();
-  const lead = getReminderLeadMinutes();
+  const lead = config.leadMinutes;
   const sent = await loadSentKeys();
   let sentCount = 0;
   let stateDirty = false;
@@ -315,11 +404,12 @@ const globalForReminder = globalThis as typeof globalThis & {
   assignmentReminderScheduler?: { startedAt: string };
 };
 
-/** Mengaktifkan scheduler pengingat (idempoten, hanya sekali per proses). */
+/**
+ * Mengaktifkan scheduler pengingat (idempoten, hanya sekali per proses).
+ * Scheduler selalu berjalan dan membaca konfigurasi aktif dari file JSON tiap
+ * tick, sehingga pengingat bisa diaktifkan/nonaktifkan dari UI tanpa restart.
+ */
 export function startAssignmentReminderScheduler() {
-  if (!isAssignmentReminderEnabled()) {
-    return;
-  }
   if (globalForReminder.assignmentReminderScheduler) {
     return;
   }
@@ -342,6 +432,6 @@ export function startAssignmentReminderScheduler() {
   intervalTimer.unref?.();
 
   console.log(
-    `[assignment-reminder] Scheduler aktif (lead ${getReminderLeadMinutes()} menit, interval ${pollMs} ms).`,
+    `[assignment-reminder] Scheduler aktif (interval ${pollMs} ms, konfigurasi dibaca dari file).`,
   );
 }

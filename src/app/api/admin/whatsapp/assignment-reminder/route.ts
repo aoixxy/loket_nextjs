@@ -4,9 +4,9 @@ import { getWhatsAppManager } from "@/lib/whatsapp";
 import {
   buildAssignmentReminder,
   getEnvAssignmentGroupTarget,
-  getReminderLeadMinutes,
+  getReminderConfig,
   getSelectedReminderGroups,
-  isAssignmentReminderEnabled,
+  saveReminderConfig,
   saveSelectedReminderGroups,
   sendAssignmentReminder,
   type ReminderGroup,
@@ -26,7 +26,10 @@ export async function GET() {
   const manager = getWhatsAppManager();
   const status = manager.getStatus();
 
-  const selectedGroups = await getSelectedReminderGroups().catch(() => []);
+  const [config, selectedGroups] = await Promise.all([
+    getReminderConfig(),
+    getSelectedReminderGroups().catch(() => []),
+  ]);
 
   let availableGroups: { id: string; name: string }[] = [];
   let groupsError: string | null = null;
@@ -39,8 +42,8 @@ export async function GET() {
   }
 
   return NextResponse.json({
-    enabled: isAssignmentReminderEnabled(),
-    leadMinutes: getReminderLeadMinutes(),
+    enabled: config.enabled,
+    leadMinutes: config.leadMinutes,
     status: status.status,
     envGroup: getEnvAssignmentGroupTarget(),
     selectedGroups,
@@ -49,32 +52,66 @@ export async function GET() {
   });
 }
 
-/** PUT: menyimpan daftar grup tujuan (dipilih dari modal "Atur Grup"). */
+/** PUT: menyimpan konfigurasi pengingat (aktif, lead time) dan/atau grup tujuan. */
 export async function PUT(request: Request) {
   const body = await request.json().catch(() => ({}));
-  const rawGroups = Array.isArray(body?.groups) ? body.groups : [];
+
+  const hasGroups = Array.isArray(body?.groups);
+  const hasEnabled = typeof body?.enabled === "boolean";
+  const hasLeadMinutes = body?.leadMinutes !== undefined;
+
+  let leadMinutes: number | undefined;
+  if (hasLeadMinutes) {
+    const parsed = Number(body.leadMinutes);
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 1_440) {
+      return NextResponse.json(
+        { error: "Lead time harus antara 1 dan 1440 menit." },
+        { status: 400 },
+      );
+    }
+    leadMinutes = Math.floor(parsed);
+  }
 
   const groups: ReminderGroup[] = [];
-  for (const item of rawGroups) {
-    const jid = typeof item?.jid === "string" ? item.jid.trim() : "";
-    if (!jid || !jid.includes("@")) {
-      continue;
+  if (hasGroups) {
+    for (const item of body.groups) {
+      const jid = typeof item?.jid === "string" ? item.jid.trim() : "";
+      if (!jid || !jid.includes("@")) {
+        continue;
+      }
+      const name =
+        typeof item?.name === "string" && item.name.trim() ? item.name.trim() : null;
+      groups.push({ jid, name });
     }
-    const name =
-      typeof item?.name === "string" && item.name.trim() ? item.name.trim() : null;
-    groups.push({ jid, name });
   }
 
   try {
-    const saved = await saveSelectedReminderGroups(groups);
-    return NextResponse.json({ groups: saved });
+    let savedGroups: ReminderGroup[] | undefined;
+    if (hasGroups) {
+      savedGroups = await saveSelectedReminderGroups(groups);
+    }
+    if (hasEnabled || hasLeadMinutes) {
+      await saveReminderConfig({
+        ...(hasEnabled ? { enabled: body.enabled } : {}),
+        ...(leadMinutes !== undefined ? { leadMinutes } : {}),
+      });
+    }
+    const [config, selectedGroups] = await Promise.all([
+      getReminderConfig(),
+      getSelectedReminderGroups(),
+    ]);
+    return NextResponse.json({
+      groups: savedGroups ?? selectedGroups,
+      enabled: config.enabled,
+      leadMinutes: config.leadMinutes,
+    });
   } catch (error) {
     return NextResponse.json(
       {
         error:
           error instanceof Error
             ? error.message
-            : "Gagal menyimpan grup pengingat.",
+            : "Gagal menyimpan konfigurasi pengingat.",
       },
       { status: 500 },
     );
