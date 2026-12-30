@@ -39,10 +39,10 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "role tidak valid." }, { status: 400 });
   }
 
-  const result = await getStaffEvaluation(month, role);
+  const result = await getStaffEvaluation(month, role, { includeAllUsers: true });
   const [yearText, monthText] = month.value.split("-");
   const periodLabel = `Periode ${MONTH_NAMES[Number(monthText) - 1] ?? monthText} ${yearText}`;
-  const roleLabel = role === "LAYANAN_PUBLIK" ? "PELAYANAN PUBLIK" : "PERMINTAAN DATA";
+  const roleLabel = role === "LAYANAN_PUBLIK" ? "PELAYANAN PUBLIK" : "KONSULTASI STATISTIK";
 
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet("Penilaian");
@@ -126,7 +126,7 @@ export async function GET(request: Request) {
   const today = new Date();
   const signDate = `Jambi, ${today.getDate()} ${MONTH_NAMES[today.getMonth()]} ${today.getFullYear()}`;
   const signStartRow = 6 + result.items.length + 2;
-  const signLines = [signDate, "Mengetahui dan Mengesahkan,", "", "", "", "Kepala BPS Provinsi Jambi"];
+  const signLines = [signDate, "Mengetahui dan Mengesahkan,", "Kepala BPS Provinsi Jambi", "", "", "Aidil Adha"];
   signLines.forEach((text, index) => {
     const rowNumber = signStartRow + index;
     sheet.mergeCells(rowNumber, 7, rowNumber, 9);
@@ -161,10 +161,12 @@ export async function GET(request: Request) {
   detailSheet.getColumn(2).width = 36;
 
   const buffer = await workbook.xlsx.writeBuffer();
+  const fileLabel = role === "LAYANAN_PUBLIK" ? "Penilaian Pelayanan Publik" : "Penilaian Konsultasi Statistik";
+  const fileName = `${fileLabel} ${MONTH_NAMES[Number(monthText) - 1] ?? monthText} ${yearText}.xlsx`;
   return new NextResponse(buffer, {
     headers: {
       "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      "Content-Disposition": `attachment; filename=penilaian-petugas-${month.value}.xlsx`,
+      "Content-Disposition": `attachment; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
     },
   });
 }

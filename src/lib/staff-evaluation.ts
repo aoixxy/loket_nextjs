@@ -41,17 +41,21 @@ const calculateDiscipline = (assignedDates: string[], cells: Map<string, Discipl
   return { percentage: totalAssignedDays ? percentage : null, status };
 };
 
-export async function getStaffEvaluation(month: { value: string; start: Date; end: Date }, role: EvaluationRole) {
+export async function getStaffEvaluation(month: { value: string; start: Date; end: Date }, role: EvaluationRole, options?: { includeAllUsers?: boolean }) {
   const officerField = role === "LAYANAN_PUBLIK" ? "publicOfficerId" : "dataOfficerId";
-  const [settings, assignments, attendances, queues, ratings] = await Promise.all([
+  const [settings, assignments, attendances, queues, ratings, allUsers] = await Promise.all([
     getShiftSettings(),
     prisma.assignment.findMany({ where: { role, date: { gte: month.start, lte: month.end } }, include: { user: { select: { id: true, nama: true, nipLama: true } } } }),
     prisma.attendance.findMany({ where: { role, date: { gte: month.start, lte: month.end } }, include: { user: { select: { id: true, nama: true, nipLama: true } } }, orderBy: [{ date: "asc" }, { shift: "asc" }] }),
-    prisma.queue.findMany({ where: { status: "COMPLETED", completedAt: { gte: month.start, lte: month.end }, [officerField]: { not: null } }, select: { completedAt: true, publicOfficerId: true, dataOfficerId: true } }),
+    prisma.queue.findMany({ where: { status: "COMPLETED", completedAt: { gte: month.start, lte: month.end }, [officerField]: { not: null } }, select: { completedAt: true, publicOfficerId: true, dataOfficerId: true, number: true, service: { select: { code: true, name: true } } } }),
     prisma.rating.findMany({ where: { createdAt: { gte: month.start, lte: month.end } }, include: { queue: { select: { publicOfficerId: true, dataOfficerId: true } } } }),
+    prisma.user.findMany({ select: { id: true, nama: true, nipLama: true } }),
   ]);
 
   const users = new Map<number, { id: number; nama: string; nipLama: string }>();
+  // Untuk export, semua petugas harus muncul walaupun bulan itu tidak ada
+  // penugasan/kehadiran: kehadirannya 0 dan kinerjanya default 70.
+  if (options?.includeAllUsers) allUsers.forEach((user) => users.set(user.id, user));
   assignments.forEach((row) => users.set(row.userId, row.user));
   attendances.forEach((row) => users.set(row.userId, row.user));
   const queuesByUser = new Map<number, Map<string, number>>();
@@ -59,6 +63,12 @@ export async function getStaffEvaluation(month: { value: string; start: Date; en
   for (const queue of queues) {
     const userId = role === "LAYANAN_PUBLIK" ? queue.publicOfficerId : queue.dataOfficerId;
     if (!userId || !queue.completedAt) continue;
+    // Antrean Umum (A-...) tidak dilayani petugas Layanan Publik, jadi tidak
+    // dihitung ke antrean pengganti, total layanan, maupun antrean selesai.
+    const isUmum = queue.number.startsWith("A-")
+      || queue.service.code.trim().toUpperCase() === "A"
+      || queue.service.name.trim().toLowerCase() === "umum";
+    if (role === "LAYANAN_PUBLIK" && isUmum) continue;
     const day = DateTime.fromJSDate(queue.completedAt, { zone: "Asia/Jakarta" }).toISODate() ?? "";
     const days = queuesByUser.get(userId) ?? new Map<string, number>();
     days.set(day, (days.get(day) ?? 0) + 1);
